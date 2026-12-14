@@ -3384,7 +3384,7 @@ function buildChecks(settings, profile, measuredExit, vpnDetected, vpnAdapterAct
     // the name. socks4 is the one scheme that cannot do that - it resolves
     // locally and then sends a bare IP - and no route at all means nothing is
     // protected. A system VPN resolves off-machine by construction.
-    { id: "dns", ok: vpnAdapterActive ||
+    { id: "dns", structural: true, ok: vpnAdapterActive ||
       (proxyConfigValid(settings.proxy) && settings.proxy.scheme !== "socks4") },
     // "allow" is the only value that leaves the real position readable; both
     // "proxy" (spoofed to the exit) and "block" (API denied) hide it, and the

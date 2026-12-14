@@ -58,7 +58,7 @@ const CHECK_META = {
   timezone: "Timezone Aligned with Exit",
   language: "Language Aligned with Exit",
   acceptLanguage: "Accept-Language Header",
-  dns: "DNS via Tunnel",
+  dns: "DNS via Tunnel (enforced)",
   geolocation: "Geolocation Spoofed",
   killSwitch: "Kill-Switch Armed",
   canvas: "Canvas Fingerprint Noise",
@@ -368,7 +368,7 @@ function render(r) {
     const li = document.createElement("li");
     li.className = `check-item ${c.ok ? "pass" : c.warn ? "warn" : "fail"}`;
     const label = CHECK_META[c.id] || c.id;
-    const statusTxt = c.ok ? "PASS" : c.warn ? "WARN" : "FAIL";
+    const statusTxt = c.ok ? (c.structural ? "ENFORCED" : "PASS") : c.warn ? "WARN" : "FAIL";
     const statusCls = c.ok ? "pass" : c.warn ? "warn" : "fail";
     const iconSvg = c.ok
       ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>'
