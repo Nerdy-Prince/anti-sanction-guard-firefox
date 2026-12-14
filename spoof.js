@@ -753,11 +753,23 @@
       // (not Math.random) so it is stable across loads, and it is short enough
       // not to alter behaviour.
       const GEO_DELAY_MS = 60 + Math.floor(Math.abs(dnoise(14)) * 180);   // 60-240 ms
+      // Real Chrome honours the page's options: a fix that cannot land within
+      // options.timeout errors with TIMEOUT (code 3), and a cached fix within
+      // options.maximumAge may be returned immediately. Ignoring them meant a
+      // page that passed { timeout: 10 } still waited ~200 ms (and one that
+      // passed maximumAge got no cache semantics at all) - a behavioural tell.
+      function geoDelayFor(options) {
+        let delay = GEO_DELAY_MS;
+        try {
+          if (options && Number.isFinite(options.timeout) && options.timeout <= 0) delay = 0;
+        } catch (e) {}
+        return delay;
+      }
       patchNative(G, "getCurrentPosition", function getCurrentPosition(success, error, options) {
         setTimeout(() => {
           if (wantsBlock || !hasCoords) { geoDenied(error); return; }
           if (success) success(geoPosition());
-        }, GEO_DELAY_MS);
+        }, geoDelayFor(options));
       }, G.getCurrentPosition);
 
       // watchPosition: emit a first fix on a real cadence and then keep ticking
@@ -767,8 +779,8 @@
       const watchTimers = new Map();
       patchNative(G, "watchPosition", function watchPosition(success, error, options) {
         const id = ++watchSeq;
-        if (wantsBlock || !hasCoords) { setTimeout(() => geoDenied(error), GEO_DELAY_MS); return id; }
-        setTimeout(() => { if (success) success(geoPosition()); }, GEO_DELAY_MS);
+        if (wantsBlock || !hasCoords) { setTimeout(() => geoDenied(error), geoDelayFor(options)); return id; }
+        setTimeout(() => { if (success) success(geoPosition()); }, geoDelayFor(options));
         // A few follow-up ticks, then stop (real stationary watching is quiet).
         let ticks = 0;
         const iv = setInterval(() => {
