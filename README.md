@@ -47,12 +47,42 @@ OS family, so a Linux host never claims a Windows UA next to a Linux GPU.
 Iranian domains (including `.ir` and Iranian `.com` hosts such as
 `digikala.com`) always route DIRECT and never get the foreign identity.
 
-## Install (temporary, for testing)
+## Install
 
-1. Open `about:debugging#/runtime/this-firefox`.
-2. **Load Temporary Add-on…** and pick `manifest.json` in this folder.
+### Permanent (recommended — this is what makes it a normal add-on)
 
-Or via `web-ext`:
+Firefox only installs a permanent add-on if it is **signed by Mozilla**. A
+signed build is produced with `web-ext sign` against AMO API credentials, and
+is then installed once and kept across restarts:
+
+1. Grab the signed `.xpi` (from the GitHub Release assets).
+2. Open it in Firefox, or go to `about:addons` → gear icon → **Install Add-on
+   From File…** → pick the `.xpi`.
+3. Confirm. It now stays installed and updates like any add-on — no more
+   `about:debugging` reloads.
+
+`web-ext` also submits updates automatically every time it is run with the
+same add-on ID, so future versions replace the old one in place.
+
+### Sign it yourself (maintainers)
+
+```
+WEB_EXT_API_KEY=user:NNNNNN:NN \
+WEB_EXT_API_SECRET=xxxx… \
+bash scripts/sign-and-publish.sh          # CHANNEL=unlisted by default
+CHANNEL=listed bash scripts/sign-and-publish.sh   # to also list on AMO
+```
+
+Get the credentials at <https://addons.mozilla.org/developers/addon/api/key/>.
+The CI workflow in `.github/workflows/release.yml` does the same on every tag
+using the `WEB_EXT_API_KEY` / `WEB_EXT_API_SECRET` repository secrets.
+
+### Temporary (developers only)
+
+`about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** → pick
+`manifest.json`. Temporary installs vanish when Firefox closes.
+
+### Run from source via web-ext
 
 ```
 npm i -g web-ext

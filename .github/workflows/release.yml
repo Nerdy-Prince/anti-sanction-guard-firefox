@@ -1,0 +1,37 @@
+name: release
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install web-ext
+        run: npm install --no-save web-ext
+      - name: Lint
+        run: npx web-ext lint --source-dir . --ignore-files "test/**" "dist/**" "scripts/**" "web-ext-artifacts/**"
+      - name: Sign (unlisted, self-distributed)
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
+          WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
+        run: |
+          npx web-ext sign \
+            --source-dir . \
+            --artifacts-dir web-ext-artifacts \
+            --channel unlisted \
+            --ignore-files "test/**" "dist/**" "scripts/**" "web-ext-artifacts/**" \
+            --no-input
+      - name: Upload signed .xpi as a release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          files: web-ext-artifacts/*.xpi
+          fail_on_unmatched_files: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

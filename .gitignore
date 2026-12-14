@@ -5,6 +5,11 @@ node_modules/
 dist/
 web-ext-artifacts/
 
+# AMO API credentials — never commit
+.amo-credentials
+.env
+*.secret
+
 # Scratch / local verification profiles
 scratch/
 *.log
