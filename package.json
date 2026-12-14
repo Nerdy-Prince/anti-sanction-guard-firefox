@@ -8,10 +8,10 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node test/firefox-routing-test.js && node test/privacy-audit.js && node test/spoof-harness-test.js && node test/spoof-load-test.js",
+    "test": "npm run lint && node test/firefox-routing-test.js && node test/privacy-audit.js && node test/spoof-harness-test.js && node test/spoof-load-test.js",
     "test:routing": "node test/firefox-routing-test.js",
     "test:live": "node test/firefox-smoke.mjs",
-    "lint": "web-ext lint --source-dir . --ignore-files \"test/**\" \"dist/**\" \"scripts/**\" \"scratch/**\" \"web-ext-artifacts/**\"",
+    "lint": "eslint background.js spoof.js options.js popup.js theme.js fx-compat.js inject-loader.js",
     "build": "node scripts/package-firefox.mjs"
   },
   "devDependencies": {
