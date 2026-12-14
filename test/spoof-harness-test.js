@@ -192,8 +192,9 @@ function makeWorld(opts) {
     // background.js does (background.js:1588-1589). The old harness called
     // window.installSpoofs, a function spoof.js no longer exposes.
     if (type === "asg-cfg") {
-      const d = Object.getOwnPropertyDescriptor(window, "__asgBootstrap");
-      if (d && typeof d.set === "function") window.__asgBootstrap = detail;
+      const slot = Symbol.for("__asgBootstrap");
+      const d = Object.getOwnPropertyDescriptor(window, slot);
+      if (d && typeof d.set === "function") window[slot] = detail;
     }
   }
 
@@ -426,7 +427,7 @@ async function main() {
     (p) => { got = p; },
     (e) => { got = { err: e }; }
   );
-  await new Promise((r) => setTimeout(r, 80));
+  await new Promise((r) => setTimeout(r, 400));
   ok(got && got.coords && Math.abs(got.coords.latitude - 55.7558) < 0.01,
     "geolocation reports exit latitude");
   ok(got && got.coords && Math.abs(got.coords.longitude - 37.6173) < 0.01,
@@ -452,7 +453,7 @@ async function main() {
     w4.__dispatch("asg-cfg", Object.assign({}, EXIT_CFG, { geoMode: "block" }));
     let denied = null;
     w4.navigator.geolocation.getCurrentPosition(null, (e) => { denied = e; });
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 400));
     ok(denied && denied.code === 1, "block mode denies with PERMISSION_DENIED");
   }
 
@@ -872,7 +873,7 @@ async function main() {
   {
     const wlate = makeWorld();
     await new Promise((r) => setTimeout(r, 3500));
-    const dslot = Object.getOwnPropertyDescriptor(wlate.window, "__asgBootstrap");
+    const dslot = Object.getOwnPropertyDescriptor(wlate.window, Symbol.for("__asgBootstrap"));
     ok(!!(dslot && typeof dslot.set === "function"),
       "the config slot is still armed >3s after load (late delivery can land)");
     wlate.__dispatch("asg-cfg", Object.assign({}, EXIT_CFG));

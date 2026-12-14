@@ -745,21 +745,44 @@
       const G = Geolocation.prototype;
       const wantsBlock = CFG.geoMode === "block" || CFG.geolocation === "block";
       const hasCoords = CFG.geoLat !== null && CFG.geoLng !== null && CFG.geoLat !== undefined;
-
+      // Real geolocation is never instantaneous: a fix resolves after a
+      // permission check plus a position provider round trip, i.e. tens to
+      // hundreds of ms. The old code used setTimeout(..., 0), so a page that
+      // timed getCurrentPosition() saw an impossible sub-millisecond reply - a
+      // one-line "this is spoofed" tell. The delay is deterministic per profile
+      // (not Math.random) so it is stable across loads, and it is short enough
+      // not to alter behaviour.
+      const GEO_DELAY_MS = 60 + Math.floor(Math.abs(dnoise(14)) * 180);   // 60-240 ms
       patchNative(G, "getCurrentPosition", function getCurrentPosition(success, error, options) {
         setTimeout(() => {
           if (wantsBlock || !hasCoords) { geoDenied(error); return; }
           if (success) success(geoPosition());
-        }, 0);
+        }, GEO_DELAY_MS);
       }, G.getCurrentPosition);
 
+      // watchPosition: emit a first fix on a real cadence and then keep ticking
+      // a stable position (a stationary device), instead of one silent fix.
+      // Pages that wait for a second update otherwise hang or flag the silence.
+      let watchSeq = 0;
+      const watchTimers = new Map();
       patchNative(G, "watchPosition", function watchPosition(success, error, options) {
-        if (wantsBlock || !hasCoords) { setTimeout(() => geoDenied(error), 0); return 1; }
-        // One fix and no drift: a stationary device is the common case, and a
-        // moving one is not something we can fake convincingly.
-        setTimeout(() => { if (success) success(geoPosition()); }, 0);
-        return 1;
+        const id = ++watchSeq;
+        if (wantsBlock || !hasCoords) { setTimeout(() => geoDenied(error), GEO_DELAY_MS); return id; }
+        setTimeout(() => { if (success) success(geoPosition()); }, GEO_DELAY_MS);
+        // A few follow-up ticks, then stop (real stationary watching is quiet).
+        let ticks = 0;
+        const iv = setInterval(() => {
+          if (++ticks > 3) { clearInterval(iv); watchTimers.delete(id); return; }
+          if (success) success(geoPosition());
+        }, 1500 + Math.floor(Math.abs(dnoise(15)) * 500));
+        watchTimers.set(id, iv);
+        return id;
       }, G.watchPosition);
+
+      patchNative(G, "clearWatch", function clearWatch(id) {
+        const iv = watchTimers.get(id);
+        if (iv) { clearInterval(iv); watchTimers.delete(id); }
+      }, G.clearWatch);
     }
 
     // --- 4. WEBRTC LEAK PREVENTION ---
@@ -797,10 +820,9 @@
           const foundation = parts[0].indexOf(":") !== -1 ? parts[0].slice(parts[0].indexOf(":") + 1) : parts[0];
           const componentId = parts[1];
           const transport = parts[2];
-          const priority = parts[3];
           const port = parts[5];
-          // parts[6] = "typ", parts[7] = "srflx" or "host"
-          const typ = parts[7] === "srflx" ? "srflx" : "host";
+          const origTyp = parts[7] === "srflx" ? "srflx" : "host";
+          const origAddr = parts[4] || "";
 
           // Keep the original foundation: an ICE agent uses one foundation per
           // base/transport, so inventing a new number here contradicted every
@@ -808,7 +830,30 @@
           // Determinism also lets the value survive reloads unchanged.
           const newFoundation = foundation || "1";
 
-          return `a=candidate:${newFoundation} ${componentId} ${transport} ${priority} ${exitIp} ${port} typ ${typ} generation 0\r\n`;
+          // ICE type preference is part of the priority: host=126, srflx=100,
+          // relay=0. A `typ host` line is by definition a local/private address;
+          // putting the exit's PUBLIC IP under `typ host` produced an impossible
+          // combination no real ICE agent emits (and one a WebRTC checker flags
+          // instantly). A leaked raw-IP host candidate is therefore relabeled
+          // `srflx` (server-reflexive is exactly "a public address this host was
+          // seen as from outside"), and both the priority and the mandatory
+          // raddr/rport tokens are made consistent with that type.
+          let typ, priority;
+          if (origTyp === "srflx") {
+            typ = "srflx";
+            priority = parts[3];                       // native srflx priority
+          } else {
+            typ = "srflx";
+            // Standard srflx priority for local-preference 65535, component 1:
+            // (2^24)*100 + (2^8)*65535 + (256-1) = 1694498815, what Chrome emits.
+            priority = String(1694498815);
+          }
+          // srflx candidates always carry the base address and port. The real
+          // base is the (private) host address; use the wildcard the test SDP
+          // and several Chrome builds emit rather than exposing a LAN address.
+          const tail = typ === "srflx" ? " raddr 0.0.0.0 rport 0" : "";
+
+          return `a=candidate:${newFoundation} ${componentId} ${transport} ${priority} ${exitIp} ${port} typ ${typ}${tail} generation 0\r\n`;
         }
 
         // Filter SDP: replace leaking candidates with fabricated exit-node candidates
@@ -858,6 +903,11 @@
             const addr = report.address || report.ip || "";
             if (!addr || String(addr).endsWith(".local")) return;
             try {
+              // A public exit address under candidateType "host" is the same
+              // impossible combination the SDP filter fixes: relabel it srflx
+              // so the stats view matches the SDP view (both keep a coherent
+              // host={<private/mDNS>} / srflx={<public exit>} split).
+              if (report.candidateType === "host") report.candidateType = "srflx";
               if (report.address !== undefined) report.address = exitIp;
               if (report.ip !== undefined) report.ip = exitIp;
             } catch (e) {}
@@ -875,6 +925,23 @@
         // Object.getOwnPropertyNames(pc) to detect a hook. That instance layer
         // is gone; the wrapper now only constructs the native object, so the
         // RTCPeerConnection a page gets back has a pristine own-property shape.
+        // A fabricated icecandidate must be the SAME event interface Chrome
+        // emits: `new Event("icecandidate")` fails `ev instanceof
+        // RTCPeerConnectionIceEvent` and has the wrong prototype chain - a
+        // one-line check that unmasks a hooked WebRTC stack. Prefer the real
+        // constructor; fall back to Event only where it does not exist (jsdom /
+        // old browsers), so the harness still runs.
+        function makeIceCandidateEvent(candidate) {
+          try {
+            if (typeof RTCPeerConnectionIceEvent === "function") {
+              return new RTCPeerConnectionIceEvent("icecandidate", { candidate });
+            }
+          } catch (e) {}
+          const ev = new Event("icecandidate");
+          try { ev.candidate = candidate; } catch (e) {}
+          return ev;
+        }
+
         const WrappedRTCPeerConnection = function (...args) {
           return new origRTCPeerConnection(...args);
         };
@@ -962,9 +1029,7 @@
                               sdpMLineIndex: ev.candidate.sdpMLineIndex
                             };
                             const newCandidate = new RTCIceCandidate(candidateInit);
-                            const newEv = new Event("icecandidate");
-                            newEv.candidate = newCandidate;
-                            listener(newEv);
+                            listener(makeIceCandidateEvent(newCandidate));
                           } catch (e) {}
                         }
                       }
@@ -1022,9 +1087,7 @@
                               sdpMLineIndex: ev.candidate.sdpMLineIndex
                             };
                             const newCandidate = new RTCIceCandidate(candidateInit);
-                            const newEv = new Event("icecandidate");
-                            newEv.candidate = newCandidate;
-                            fn(newEv);
+                            fn(makeIceCandidateEvent(newCandidate));
                           } catch (e) {}
                         }
                       }
@@ -1082,12 +1145,34 @@
 
       // Sparse, ±1 perturbation of the colour channels, keyed by the absolute
       // pixel address so the same pixel always gets the same delta.
+      //
+      // CRITICAL: the perturbation must be CONTENT-AWARE. The old version keyed
+      // only on (x,y), so a page that legitimately painted a solid colour got
+      // scattered ±1 pixels back - i.e. "a solid fill stopped being solid", the
+      // exact uniformity probe CreepJS / FingerprintJS / many bot checks run to
+      // unmask naive anti-fingerprint noise. A candidate pixel is now perturbed
+      // only when its local neighbourhood is NOT flat: on a real gradient or
+      // edge ±1 is invisible and expected, while a uniform region is left
+      // byte-exact, so the probe sees a perfect fill.
       function addCanvasNoise(data, width, x0, y0) {
-        for (let i = 0, px = 0; i + 3 < data.length; i += 4, px++) {
-          const x = x0 + (px % width);
-          const y = y0 + ((px / width) | 0);
-          const key = mix32(x, y);
+        const npx = Math.floor(data.length / 4);
+        const rows = width > 0 ? Math.floor(npx / width) : 0;
+        for (let px = 0; px < npx; px++) {
+          const x = px % width;
+          const y = (px / width) | 0;
+          const key = mix32(x0 + x, y0 + y);
           if ((key & 7) !== 0) continue;          // ~12% of pixels
+          const i = px * 4;
+          const r = data[i];
+          // Flat-neighbourhood test on the R channel: if every in-bounds
+          // neighbour equals this pixel, the region is solid and must stay
+          // solid.
+          let neighbours = 0, same = 0;
+          if (x > 0) { neighbours++; if (data[i - 4] === r) same++; }
+          if (x < width - 1) { neighbours++; if (data[i + 4] === r) same++; }
+          if (y > 0) { neighbours++; if (data[i - width * 4] === r) same++; }
+          if (rows > 0 && y < rows - 1) { neighbours++; if (data[i + width * 4] === r) same++; }
+          if (neighbours > 0 && same === neighbours) continue;  // solid → leave exact
           const n = dnoise(key) < 0 ? -1 : 1;
           data[i] = clamp255(data[i] + n);
           data[i + 1] = clamp255(data[i + 1] + n);
@@ -1130,6 +1215,58 @@
       patchNative(HTMLCanvasElement.prototype, "toBlob", function toBlob(callback, type, quality) {
         return withNoisyCopy(this, (c) => origToBlob.call(c, callback, type, quality));
       }, origToBlob);
+
+      // --- 5b. OFFSCREENCANVAS: the same read-path noise on the worker path ---
+      // Chrome also exposes a canvas identity through OffscreenCanvas, whose
+      // getImageData / convertToBlob are on a DIFFERENT prototype that the two
+      // patches above never touch. A fingerprinting script that reads an
+      // OffscreenCanvas therefore saw the raw pixels - no per-install noise at
+      // all - a clean cross-check to unmask the whole canvas spoof (the pixel
+      // hash agreed with a stock machine while the 2D canvas did not). Both
+      // methods are patched on the prototype, using the same keyed perturbation,
+      // so the offscreen identity moves with the main one.
+      if (typeof OffscreenCanvas !== "undefined" && OffscreenCanvas.prototype) {
+        const OC = OffscreenCanvas.prototype;
+        // Capture the true natives of the offscreen 2D context once, before any
+        // patch, so the noisy-copy path serialises through unmodified functions.
+        const OCR2D = (typeof OffscreenCanvasRenderingContext2D !== "undefined")
+          ? OffscreenCanvasRenderingContext2D.prototype : null;
+        const OC_NATIVE = {
+          getImageData: OCR2D && OCR2D.getImageData ? OCR2D.getImageData : null,
+          putImageData: OCR2D && OCR2D.putImageData ? OCR2D.putImageData : null
+        };
+        if (OC.getContext) {
+          if (OCR2D && OCR2D.getImageData) {
+            const origOCGetImageData = OCR2D.getImageData;
+            patchNative(OCR2D, "getImageData", function getImageData(sx, sy, sw, sh) {
+              const img = origOCGetImageData.call(this, sx, sy, sw, sh);
+              try { addCanvasNoise(img.data, sw | 0, sx | 0, sy | 0); } catch (e) {}
+              return img;
+            }, origOCGetImageData);
+          }
+        }
+        if (OC.convertToBlob) {
+          const origConvert = OC.convertToBlob;
+          patchNative(OC, "convertToBlob", function convertToBlob(options) {
+            const self = this;
+            if (!OC_NATIVE.getImageData || !OC_NATIVE.putImageData) {
+              return origConvert.call(self, options);
+            }
+            try {
+              const copy = new OffscreenCanvas(self.width, self.height);
+              const cx = copy.getContext("2d");
+              if (!cx) return origConvert.call(self, options);
+              cx.drawImage(self, 0, 0);
+              const img = OC_NATIVE.getImageData.call(cx, 0, 0, copy.width, copy.height);
+              addCanvasNoise(img.data, copy.width, 0, 0);
+              OC_NATIVE.putImageData.call(cx, img, 0, 0);
+              return origConvert.call(copy, options);
+            } catch (e) {
+              return origConvert.call(self, options);
+            }
+          }, origConvert);
+        }
+      }
     }
 
     // --- 6. WEBGL SPOOFING ---
@@ -1176,6 +1313,58 @@
       // browser hands back. The unmasked values come from getParameter above.
     }
 
+    // --- 6b. WEBGPU ADAPTER-INFO COHERENCE ---
+    // Chrome 116+ (the manifest's minimum) exposes navigator.gpu, and
+    // `adapter.info` reports the REAL vendor/architecture/device/description.
+    // With WebGL spoofed to a family renderer, leaving WebGPU native meant a
+    // page read the fake NVIDIA/Intel WebGL string beside a WebGPU adapter
+    // describing the host's true GPU - a hard cross-API contradiction, and the
+    // newest signal Cloudflare / FingerprintJS collect. The GPUAdapterInfo
+    // getters live on the prototype, so overriding them there keeps the object
+    // a genuine GPUAdapterInfo (no own properties, instanceof holds) while the
+    // family view is made consistent with WebGL. Only the informational fields
+    // are touched; nothing functional is altered, so 3D sites still work.
+    if (CFG.webglSpoof && CFG.webglVendor && CFG.webglRenderer &&
+        typeof GPUAdapterInfo !== "undefined" && GPUAdapterInfo.prototype) {
+      // Derive a family-consistent WebGPU tuple from the WebGL renderer string
+      // (the two APIs must name the SAME machine). Unknown families are left
+      // native rather than invented - an impossible combo is worse than none.
+      const glStr = String(CFG.webglVendor) + " " + String(CFG.webglRenderer);
+      const wgpuInfo = (() => {
+        if (/nvidia/i.test(glStr)) {
+          const pascal = /10[6-8]0/i.test(glStr);
+          const amp = /3[0-9]{3}/.test(glStr);
+          return {
+            vendor: "nvidia",
+            architecture: pascal ? "pascal" : (amp ? "ampere" : "turing"),
+            device: pascal ? "geforce-gtx-1060" : "geforce",
+            description: (String(CFG.webglRenderer).match(/NVIDIA [^,)]+/) || ["NVIDIA GeForce"])[0]
+          };
+        }
+        if (/apple|metal/i.test(glStr)) {
+          return { vendor: "apple", architecture: "applegpu_g13s", device: "apple-m1", description: "Apple M1" };
+        }
+        if (/intel|mesa/i.test(glStr)) {
+          return { vendor: "intel", architecture: "gen-12lp", device: "0x9a49", description: "Intel(R) Graphics (RPL-U)" };
+        }
+        if (/amd|radeon/i.test(glStr)) {
+          return { vendor: "amd", architecture: "rdna-2", device: "0x73ff", description: "AMD Radeon RX 6600" };
+        }
+        return null;
+      })();
+      if (wgpuInfo) {
+        const I = GPUAdapterInfo.prototype;
+        for (const key of ["vendor", "architecture", "device", "description"]) {
+          if (wgpuInfo[key] === undefined) continue;
+          // Only patch a getter the platform actually exposes (same rule the
+          // rest of this file follows: never invent a property Chrome lacks).
+          let exists = false;
+          try { exists = Object.getOwnPropertyDescriptor(I, key) !== undefined; } catch (e) {}
+          if (exists) { try { defGetter(I, key, () => wgpuInfo[key]); } catch (e) {} }
+        }
+      }
+    }
+
     // --- 7. AUDIOCONTEXT FINGERPRINT NOISE ---
     // Patched on the prototypes, not on the instances: the old code replaced
     // window.AudioContext with a wrapper and hung own functions off every
@@ -1208,7 +1397,14 @@
             try {
               for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
                 const data = buffer.getChannelData(ch);
-                for (let i = 0; i < data.length; i++) data[i] += dnoise(i + 1) * 0.0001;
+                // Content-aware: perturb only NON-silent samples. Adding noise
+                // to an all-zero (silent) buffer made silence non-silent - the
+                // exact "is a silent render still silent?" probe that flags
+                // naive audio noise. A silent sample (|v| < epsilon) is left
+                // exactly 0; real signal samples get the tiny per-index delta.
+                for (let i = 0; i < data.length; i++) {
+                  if (Math.abs(data[i]) > 1e-6) data[i] += dnoise(i + 1) * 0.0001;
+                }
               }
             } catch (e) {}
             return buffer;
@@ -1255,27 +1451,40 @@
       // anything at or above it is a safe spoof. (Real screen.width is not used
       // as the floor because down-sizing the reported screen is a common,
       // intentional anti-fingerprinting move and is not itself impossible.)
-      const innerW = (() => { try { return Number(window.innerWidth) || 0; } catch (e) { return 0; } })();
-      const innerH = (() => { try { return Number(window.innerHeight) || 0; } catch (e) { return 0; } })();
-      // outerWidth/Height can exceed the inner viewport (browser chrome), and a
-      // reported screen smaller than the window's outer box is the exact
-      // "impossible geometry" a checker computes from outerHeight vs screen.height.
-      // Floor on the larger of the two when the value is available.
-      const outerW = (() => { try { return Number(window.outerWidth) || 0; } catch (e) { return 0; } })();
-      const outerH = (() => { try { return Number(window.outerHeight) || 0; } catch (e) { return 0; } })();
-      const floorW = Math.max(innerW, outerW);
-      const floorH = Math.max(innerH, outerH);
-      const sw = (typeof CFG.screenWidth === "number" && CFG.screenWidth >= floorW) ? CFG.screenWidth
-        : (floorW || CFG.screenWidth);
-      const sh = (typeof CFG.screenHeight === "number" && CFG.screenHeight >= floorH) ? CFG.screenHeight
-        : (floorH || CFG.screenHeight);
-      const availH = (typeof CFG.screenAvailHeight === "number" && CFG.screenAvailHeight > 0 && CFG.screenAvailHeight <= sh)
-        ? CFG.screenAvailHeight
-        : sh;   // auto-hidden taskbar: Chrome reports availHeight === height
-      defGetter(S, "width", () => sw);
-      defGetter(S, "height", () => sh);
-      defGetter(S, "availWidth", () => sw);
-      defGetter(S, "availHeight", () => availH);
+      const innerW0 = (() => { try { return Number(window.innerWidth) || 0; } catch (e) { return 0; } })();
+      const innerH0 = (() => { try { return Number(window.innerHeight) || 0; } catch (e) { return 0; } })();
+      const outerW0 = (() => { try { return Number(window.outerWidth) || 0; } catch (e) { return 0; } })();
+      const outerH0 = (() => { try { return Number(window.outerHeight) || 0; } catch (e) { return 0; } })();
+      const baseW = (typeof CFG.screenWidth === "number" && CFG.screenWidth > 0) ? CFG.screenWidth : 1920;
+      const baseH = (typeof CFG.screenHeight === "number" && CFG.screenHeight > 0) ? CFG.screenHeight : 1080;
+      // The floor is evaluated LIVE and monotonically raised, not frozen at
+      // install. At document_start the viewport is frequently 0 (layout not
+      // committed), so a one-shot floor baked the profile's 1920x1080 and then a
+      // maximized / ultrawide window grew innerWidth past it -
+      // `innerWidth > screen.width`, an impossible geometry a checker computes in
+      // one line. The value only ever INCREASES (never flaps), so it stays
+      // constant in the normal case and only moves when a single-read
+      // impossibility would otherwise exist.
+      let liveW = Math.max(baseW, innerW0, outerW0);
+      let liveH = Math.max(baseH, innerH0, outerH0);
+      function readFloorW() {
+        let w = baseW;
+        try { w = Math.max(baseW, Number(window.innerWidth) || 0, Number(window.outerWidth) || 0); } catch (e) {}
+        if (w > liveW) liveW = w;
+        return liveW;
+      }
+      function readFloorH() {
+        let h = baseH;
+        try { h = Math.max(baseH, Number(window.innerHeight) || 0, Number(window.outerHeight) || 0); } catch (e) {}
+        if (h > liveH) liveH = h;
+        return liveH;
+      }
+      defGetter(S, "width", () => readFloorW());
+      defGetter(S, "height", () => readFloorH());
+      // availWidth tracks width; availHeight tracks height (the auto-hidden
+      // taskbar stance, coherent with availTop/availLeft pinned to 0).
+      defGetter(S, "availWidth", () => readFloorW());
+      defGetter(S, "availHeight", () => readFloorH());
       // availTop/availLeft MUST move with height/availHeight. They were left
       // native, so the real machine reported (e.g.) availTop=25 (a reserved
       // bar) while the spoof claimed availHeight === height - a reserved strip
@@ -1483,7 +1692,17 @@
     applyAllSpoofs();
   }
 
-  const BOOT_SLOT = "__asgBootstrap";
+  // The one-shot config slot. It uses a SYMBOL key, not the string
+  // "__asgBootstrap": a string-named own property of `window` shows up verbatim
+  // in Object.getOwnPropertyNames(window), so any inline script at
+  // document_start could read the extension's fixed channel name and unmask the
+  // whole hook. `Symbol.for` keeps the key off getOwnPropertyNames (it is only
+  // reachable through getOwnPropertySymbols) while still letting the MAIN-world
+  // background injector address the same slot through the shared symbol
+  // registry. The getter returns undefined, so even a page that enumerates
+  // symbols reads nothing - and the slot is deleted synchronously the moment the
+  // real config arrives.
+  const BOOT_SLOT = Symbol.for("__asgBootstrap");
   let bootPending = true;
   try {
     const pre = Object.getOwnPropertyDescriptor(window, BOOT_SLOT);
@@ -1513,20 +1732,22 @@
         }
       });
       // Cleanup guard. The slot must survive long enough for the background to
-      // deliver the config. The background CANNOT deliver at document_start:
-      // it has to start up and finish its first probe/geo round trip first,
-      // which on a cold start takes several seconds (a chained exit, a cold
-      // profile). A short 3 s timer deleted the slot before that delivery, so
-      // spoof.js armed it and then the config had nowhere to go - every page
+      // deliver the config. The Firefox background CANNOT deliver at
+      // document_start: it has to start up and finish its first probe/geo round
+      // trip first, which on a cold start takes several seconds (a chained exit,
+      // a cold profile). A short 3 s timer deleted the slot before that delivery,
+      // so spoof.js armed it and then the config had nowhere to go - every page
       // kept the host's real timezone/language, a hard leak on exactly the
-      // fingerprint this extension exists to align (observed in a real
-      // Firefox: slot=false, ready=complete, tz=host zone).
+      // fingerprint this extension exists to align (observed in a real Firefox:
+      // slot=false, ready=complete, tz=host zone).
       //
       // The slot is now removed on real document unload, so it never outlives
       // the page and never disappears while the page is still live. The long
-      // timer is only a last-resort sweep for a document whose lifecycle
-      // events never fire.
+      // timer is only a last-resort sweep for a document whose lifecycle events
+      // never fire. (The slot is Symbol-keyed, so it is never visible to
+      // Object.getOwnPropertyNames(window) while it waits.)
       const removeSlot = () => {
+        if (!bootPending) return;
         bootPending = false;
         try { delete window[BOOT_SLOT]; } catch (e) {}
       };
