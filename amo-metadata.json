@@ -1,0 +1,14 @@
+{
+  "version": {
+    "license": "MIT"
+  },
+  "categories": {
+    "firefox": ["privacy-security"]
+  },
+  "summary": {
+    "en-US": "Fail-closed anti-sanction tunnel: geo-aligned fingerprint spoofing, real system-proxy/VPN detection, per-install noise, Iranian-domains-always-direct."
+  },
+  "description": {
+    "en-US": "AntiSanction Guard is a fail-closed anti-sanction tunnel for Firefox.\n\nIt routes your browsing through a proxy you configure (SOCKS5/SOCKS4/HTTP) or defers to a system proxy / system VPN you already run, aligns every browser fingerprint (timezone, language, geolocation, WebGL, screen, hardware, platform) with the MEASURED exit country, adds per-install canvas/audio noise so no two machines share one identity, routes Iranian domains DIRECT, and seals all traffic the moment a configured route goes down so there is never a silent real-IP leak.\n\nNo telemetry. No accounts. Nothing is sent anywhere except the exit-geo probes you can see in the source."
+  }
+}
