@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AntiSanction Guard",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "description": "Anti-sanction tunnel for Firefox: graded protection (1-10), system-proxy and system-VPN detection, geo-aligned fingerprint spoofing, fail-closed kill-switch, Iranian sites always direct, per-install noise. By Nerdy Prince.",
   "author": "Nerdy Prince",
   "browser_specific_settings": {
