@@ -1437,10 +1437,22 @@
     // Patched on Screen.prototype / ScreenOrientation.prototype, never on the
     // screen object: own properties on `screen` are a one-liner find
     // (`Object.getOwnPropertyNames(screen)` is empty in stock Chrome).
-    // devicePixelRatio is deliberately NOT spoofed. It is OS-scaled hardware
-    // truth, cross-checkable from matchMedia("(resolution: ...)"),
-    // visualViewport.scale and every canvas backing store; forcing 1 while the
-    // machine runs at 125% would be a textbook internal contradiction.
+    // devicePixelRatio is left native (it is OS-scaled hardware truth,
+    // cross-checkable from matchMedia("(resolution: ...)"), visualViewport.scale
+    // and every canvas backing store), BUT on a HiDPI host (real DPR > 1) the
+    // profile's CSS-pixel resolution must be scaled by that same DPR before it
+    // is reported, or the split is itself a contradiction: a 1920-CSS-px panel
+    // at DPR 2 is a 3840-px panel, and reporting 1920 while devicePixelRatio=2
+    // and visualViewport.width≈960 describes a machine that cannot exist. On a
+    // DPR-1 host nothing changes (the common case), so the default behaviour is
+    // identical; on HiDPI the spoofed panel becomes a real one.
+    const HOST_DPR = (() => {
+      try {
+        const d = ORIGINALS.window && ORIGINALS.window.devicePixelRatio;
+        const v = d ? d.call(window) : window.devicePixelRatio;
+        return (typeof v === "number" && v > 0 && v <= 8) ? v : 1;
+      } catch (e) { return 1; }
+    })();
     if (CFG.screenResolutionSpoof) {
       const S = Screen.prototype;
       // Never claim a screen SMALLER than the live viewport. window.innerWidth
@@ -1457,6 +1469,10 @@
       const outerH0 = (() => { try { return Number(window.outerHeight) || 0; } catch (e) { return 0; } })();
       const baseW = (typeof CFG.screenWidth === "number" && CFG.screenWidth > 0) ? CFG.screenWidth : 1920;
       const baseH = (typeof CFG.screenHeight === "number" && CFG.screenHeight > 0) ? CFG.screenHeight : 1080;
+      // Scale the CSS-pixel base to the host's true DPR so screen.width is a
+      // panel size that actually exists beside devicePixelRatio (no-op at DPR 1).
+      const scaledW = Math.round(baseW * HOST_DPR);
+      const scaledH = Math.round(baseH * HOST_DPR);
       // The floor is evaluated LIVE and monotonically raised, not frozen at
       // install. At document_start the viewport is frequently 0 (layout not
       // committed), so a one-shot floor baked the profile's 1920x1080 and then a
@@ -1465,17 +1481,17 @@
       // one line. The value only ever INCREASES (never flaps), so it stays
       // constant in the normal case and only moves when a single-read
       // impossibility would otherwise exist.
-      let liveW = Math.max(baseW, innerW0, outerW0);
-      let liveH = Math.max(baseH, innerH0, outerH0);
+      let liveW = Math.max(scaledW, innerW0, outerW0);
+      let liveH = Math.max(scaledH, innerH0, outerH0);
       function readFloorW() {
-        let w = baseW;
-        try { w = Math.max(baseW, Number(window.innerWidth) || 0, Number(window.outerWidth) || 0); } catch (e) {}
+        let w = scaledW;
+        try { w = Math.max(scaledW, Number(window.innerWidth) || 0, Number(window.outerWidth) || 0); } catch (e) {}
         if (w > liveW) liveW = w;
         return liveW;
       }
       function readFloorH() {
-        let h = baseH;
-        try { h = Math.max(baseH, Number(window.innerHeight) || 0, Number(window.outerHeight) || 0); } catch (e) {}
+        let h = scaledH;
+        try { h = Math.max(scaledH, Number(window.innerHeight) || 0, Number(window.outerHeight) || 0); } catch (e) {}
         if (h > liveH) liveH = h;
         return liveH;
       }
