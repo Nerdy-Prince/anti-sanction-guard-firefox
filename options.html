@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="dark">
+  <title>تنظیمات — نگهبان ضد تحریم</title>
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="signature.css">
+  <link rel="stylesheet" href="options.css">
+</head>
+<body class="options-body">
+
+  <canvas id="asgField" aria-hidden="true"></canvas>
+  <div class="asg-scanlines" aria-hidden="true"></div>
+
+  <div class="np-watermark-layer" aria-hidden="true">
+    <div class="np-watermark np-wm-tl">ZERO TRUST</div>
+    <div class="np-watermark np-wm-tr">NO TELEMETRY</div>
+    <div class="np-watermark np-wm-bl">NERDY PRINCE</div>
+    <div class="np-watermark np-wm-br">ASG / V3</div>
+    <div class="np-emblem" aria-hidden="true">
+      <svg class="np-crest" viewBox="0 0 32 32" focusable="false">
+        <path class="np-crown" d="M5 4 L10.5 8.5 L16 2.5 L21.5 8.5 L27 4 L25.4 11.2 L6.6 11.2 Z"/>
+        <path class="np-crown-line" d="M6.6 9.6 H25.4 M5 4 L10.5 8.5 L16 2.5 L21.5 8.5 L27 4"/>
+        <circle class="np-gem" cx="5" cy="3.6" r="1.4"/>
+        <circle class="np-gem" cx="16" cy="2.4" r="1.6"/>
+        <circle class="np-gem" cx="27" cy="3.6" r="1.4"/>
+        <path class="np-shield" d="M16 11.8 L26.4 14.3 V21 C26.4 25.9 21.8 29.1 16 30.7 C10.2 29.1 5.6 25.9 5.6 21 V14.3 Z"/>
+        <path class="np-bevel" d="M16 13.2 L24.8 15.2 V20.8 C24.8 24.7 21 27.6 16 29 C11 27.6 7.2 24.7 7.2 20.8 V15.2 Z"/>
+        <text class="np-letter" x="16" y="24.2" text-anchor="middle">NP</text>
+        <circle class="np-key" cx="16" cy="27.4" r="1"/>
+      </svg>
+    </div>
+  </div>
+
+  <div class="opt-shell">
+
+    <!-- ============ HEADER ============ -->
+    <header class="opt-head">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="np-crest" viewBox="0 0 32 32" focusable="false">
+            <path class="np-crown" d="M5 4 L10.5 8.5 L16 2.5 L21.5 8.5 L27 4 L25.4 11.2 L6.6 11.2 Z"/>
+            <path class="np-crown-line" d="M6.6 9.6 H25.4 M5 4 L10.5 8.5 L16 2.5 L21.5 8.5 L27 4"/>
+            <circle class="np-gem" cx="5" cy="3.6" r="1.4"/>
+            <circle class="np-gem" cx="16" cy="2.4" r="1.6"/>
+            <circle class="np-gem" cx="27" cy="3.6" r="1.4"/>
+            <path class="np-shield" d="M16 11.8 L26.4 14.3 V21 C26.4 25.9 21.8 29.1 16 30.7 C10.2 29.1 5.6 25.9 5.6 21 V14.3 Z"/>
+            <path class="np-bevel" d="M16 13.2 L24.8 15.2 V20.8 C24.8 24.7 21 27.6 16 29 C11 27.6 7.2 24.7 7.2 20.8 V15.2 Z"/>
+            <text class="np-letter" x="16" y="24.2" text-anchor="middle">NP</text>
+            <circle class="np-key" cx="16" cy="27.4" r="1"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">نگهبان ضد تحریم</span>
+          <span class="brand-sub">ANTISANCTION GUARD / CONTROL PLANE</span>
+        </span>
+      </div>
+      <a class="asg-sign" href="https://github.com/Nerdy-Prince" target="_blank" rel="noopener noreferrer" title="Crafted by Nerdy Prince">
+        <span class="sign-glyph" aria-hidden="true">
+          <svg class="np-crest" viewBox="0 0 32 32" focusable="false">
+            <path class="np-crown" d="M5 4 L10.5 8.5 L16 2.5 L21.5 8.5 L27 4 L25.4 11.2 L6.6 11.2 Z"/>
+            <path class="np-crown-line" d="M6.6 9.6 H25.4 M5 4 L10.5 8.5 L16 2.5 L21.5 8.5 L27 4"/>
+            <circle class="np-gem" cx="5" cy="3.6" r="1.4"/>
+            <circle class="np-gem" cx="16" cy="2.4" r="1.6"/>
+            <circle class="np-gem" cx="27" cy="3.6" r="1.4"/>
+            <path class="np-shield" d="M16 11.8 L26.4 14.3 V21 C26.4 25.9 21.8 29.1 16 30.7 C10.2 29.1 5.6 25.9 5.6 21 V14.3 Z"/>
+            <path class="np-bevel" d="M16 13.2 L24.8 15.2 V20.8 C24.8 24.7 21 27.6 16 29 C11 27.6 7.2 24.7 7.2 20.8 V15.2 Z"/>
+            <text class="np-letter" x="16" y="24.2" text-anchor="middle">NP</text>
+            <circle class="np-key" cx="16" cy="27.4" r="1"/>
+          </svg>
+        </span>
+        <span class="sign-words">
+          <span class="sign-name">نردی پرینس</span>
+          <span class="sign-role">NERDY PRINCE</span>
+        </span>
+      </a>
+      <span class="asg-links">
+        <a href="https://x.com/Nerdy_Prince1" target="_blank" rel="noopener noreferrer" title="@Nerdy_Prince1 on X">𝕏 @Nerdy_Prince1</a>
+      </span>
+    </header>
+
+    <div class="opt-body">
+
+      <!-- ============ SIDEBAR ============ -->
+      <aside class="side-nav">
+        <div class="side-brand">
+          <div class="protect-ring side-ring" id="optRing" data-state="unknown" role="img" aria-label="Protection state"></div>
+          <div class="side-state-wrap">
+            <span class="asg-label">LINK STATE</span>
+            <span class="side-state" id="sideState">STANDBY</span>
+          </div>
+        </div>
+
+        <nav class="side-list" aria-label="Sections">
+          <button type="button" class="side-item is-active" data-target="p-level"><span class="si-idx">00</span>PROTECTION</button>
+          <button type="button" class="side-item" data-target="p-general"><span class="si-idx">01</span>CORE</button>
+          <button type="button" class="side-item" data-target="p-proxy"><span class="si-idx">02</span>PROXY</button>
+          <button type="button" class="side-item" data-target="p-print"><span class="si-idx">03</span>FINGERPRINT</button>
+          <button type="button" class="side-item" data-target="p-rtc"><span class="si-idx">04</span>WEBRTC</button>
+          <button type="button" class="side-item" data-target="p-tunnel"><span class="si-idx">05</span>TUNNEL</button>
+          <button type="button" class="side-item" data-target="p-hard"><span class="si-idx">06</span>HARDENING</button>
+        </nav>
+
+        <div class="side-foot">
+          <span class="np-footer-mark">NP2024</span>
+          <span class="side-mode">ZERO-TRUST</span>
+        </div>
+      </aside>
+
+      <!-- ============ PANELS ============ -->
+      <main class="opt-scroll">
+
+        <!-- 00 PROTECTION -->
+        <section class="panel-card" id="p-level">
+          <div class="pc-head">
+            <span class="pc-num">00</span>
+            <span class="pc-title">PROTECTION</span>
+            <span class="pc-tag">LEVEL</span>
+          </div>
+          <div class="pc-body">
+            <div class="ctrl">
+              <span class="ctrl-label">PROTECTION LEVEL</span>
+              <div class="ctrl-line">
+                <span class="level-now" id="optLevelNow">—</span>
+              </div>
+              <div class="level-track" id="optLevelTrack" role="radiogroup" aria-label="سطح حفاظت"></div>
+              <span class="ctrl-hint" id="optLevelBlurb">—</span>
+            </div>
+
+            <div class="ctrl">
+              <span class="ctrl-label">SITE EXCEPTION</span>
+              <div class="ctrl-line">
+                <input type="text" class="field-input" id="optSoftenHost" placeholder="example.com" dir="ltr" spellcheck="false">
+                <button class="btn btn-mini" id="optBtnSoften" type="button">کم‌کن</button>
+              </div>
+              <span class="ctrl-hint">نویزهای سنگین فقط برای همین دامنه کم می‌شوند؛ تونل، تایم‌زون، زبان و جئو دست‌نخورده می‌مانند. این یک مسیر فرار به DIRECT نیست.</span>
+            </div>
+
+            <div class="ctrl">
+              <span class="ctrl-label">ACTIVE EXCEPTIONS</span>
+              <div id="optHostTable" class="host-table"><span class="host-empty">—</span></div>
+            </div>
+
+            <p class="note">هر پله، مقادیر واقعی همان گزینه‌ها را می‌نویسد؛ سطح یک «لایهٔ پنهان» نیست. تغییر دستی گزینه‌ها در FINGERPRINT یا TUNNEL باعث می‌شود سطح «سفارشی» علامت بخورد.</p>
+          </div>
+        </section>
+
+        <!-- 01 CORE -->
+        <section class="panel-card" id="p-general" hidden>
+          <div class="pc-head">
+            <span class="pc-num">01</span>
+            <span class="pc-title">CORE</span>
+            <span class="pc-tag">ENGINE</span>
+          </div>
+          <div class="pc-body">
+            <div class="row-2">
+              <div class="ctrl">
+                <span class="ctrl-label">MASTER ENABLE</span>
+                <div class="ctrl-line">
+                  <label class="asg-switch">
+                    <input type="checkbox" id="optEnabled" aria-label="فعال‌سازی اصلی">
+                    <span class="track"><span class="knob"></span></span>
+                  </label>
+                  <span class="ctrl-state" id="enabledLabel">ENABLED</span>
+                </div>
+                <span class="ctrl-hint">Master switch for the whole tunnel and spoof layer.</span>
+              </div>
+
+              <div class="ctrl">
+                <span class="ctrl-label">VPN AUTO-ADAPT</span>
+                <div class="ctrl-line">
+                  <label class="asg-switch">
+                    <input type="checkbox" id="optVpnAutoAdapt" aria-label="هم‌راستایی خودکار با VPN سیستم">
+                    <span class="track"><span class="knob"></span></span>
+                  </label>
+                  <span class="ctrl-state" id="vpnAdaptLabel">ENABLED</span>
+                </div>
+                <span class="ctrl-hint">A system VPN outranks the proxy; the profile follows its exit.</span>
+              </div>
+            </div>
+
+            <div class="geo-readout">
+              <div class="geo-readout-item">
+                <span class="ctrl-label">TUNNEL</span>
+                <span class="geo-readout-value" id="optTunnelState">—</span>
+              </div>
+              <div class="geo-readout-item">
+                <span class="ctrl-label">EXIT COUNTRY</span>
+                <span class="geo-readout-value" id="optExitCountry">—</span>
+              </div>
+              <div class="geo-readout-item">
+                <span class="ctrl-label">PROFILE</span>
+                <span class="geo-readout-value" id="optProfileMatch">—</span>
+              </div>
+              <div class="geo-readout-item">
+                <span class="ctrl-label">SYSTEM VPN</span>
+                <span class="geo-readout-value" id="optVpnStatus">—</span>
+              </div>
+            </div>
+
+            <p class="note">Iranian domains always go DIRECT; every other request is forced through the tunnel. The kill-switch seals the browser if the exit dies.</p>
+          </div>
+        </section>
+
+        <!-- 02 PROXY -->
+        <section class="panel-card" id="p-proxy" hidden>
+          <div class="pc-head">
+            <span class="pc-num">02</span>
+            <span class="pc-title">PROXY</span>
+            <span class="pc-tag">UPSTREAM</span>
+          </div>
+          <div class="pc-body">
+            <div class="row-3">
+              <div class="ctrl">
+                <span class="ctrl-label">SCHEME</span>
+                <select class="field-select" id="optScheme">
+                  <option value="socks5">SOCKS5</option>
+                  <option value="socks4">SOCKS4</option>
+                  <option value="http">HTTP</option>
+                  <option value="https">HTTPS</option>
+                </select>
+              </div>
+              <div class="ctrl">
+                <span class="ctrl-label">HOST</span>
+                <input type="text" class="field-input" id="optHost" placeholder="127.0.0.1">
+              </div>
+              <div class="ctrl">
+                <span class="ctrl-label">PORT</span>
+                <input type="number" class="field-input" id="optPort" placeholder="10808" min="1" max="65535">
+              </div>
+            </div>
+
+            <div class="ctrl">
+              <span class="ctrl-label">AUTO-DETECT</span>
+              <div class="ctrl-line">
+                <button class="btn btn-mini" id="optScanProxy" type="button">SCAN LOCAL PORTS</button>
+                <span class="ctrl-hint" id="optScanResult" role="status" aria-live="polite">حدس، نه حکم — فقط یک سرویس HTTP محلی را پیدا می‌کند (نه پروکسی SOCKS)؛ در حالت SYSTEM VPN هم همان‌قدر نامطمئن است.</span>
+              </div>
+            </div>
+
+            <div class="row-2">
+              <div class="ctrl">
+                <span class="ctrl-label">USERNAME</span>
+                <input type="text" class="field-input" id="optUser" placeholder="optional" autocomplete="off">
+              </div>
+              <div class="ctrl">
+                <span class="ctrl-label">PASSWORD</span>
+                <input type="password" class="field-input" id="optPass" placeholder="optional" autocomplete="off">
+              </div>
+            </div>
+            <span class="ctrl-hint">هشدار: Chrome احراز هویت SOCKS4/SOCKS5 را پشتیبانی نمی‌کند؛ برای پروکسی رمزدار، اسکیم را HTTP یا HTTPS بگذارید (یا یک forwarder محلی). رمز روی SOCKS باعث خطای اتصال می‌شود.</span>
+
+            <div class="ctrl">
+              <span class="ctrl-label">BYPASS LIST / ONE PER LINE</span>
+              <textarea class="field-textarea" id="optBypass" rows="5" placeholder="*.ir
+*.gov.ir
+localhost
+127.0.0.1"></textarea>
+              <span class="ctrl-hint">Iranian domains are always forced DIRECT regardless of this list.</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 03 FINGERPRINT -->
+        <section class="panel-card" id="p-print" hidden>
+          <div class="pc-head">
+            <span class="pc-num">03</span>
+            <span class="pc-title">FINGERPRINT</span>
+            <span class="pc-tag">SPOOF</span>
+          </div>
+          <div class="pc-body">
+            <div class="ctrl">
+              <span class="ctrl-label">AUTO-PROFILE</span>
+              <div class="ctrl-line">
+                <label class="asg-switch">
+                  <input type="checkbox" id="optAutoProfile" aria-label="پروفایل خودکار از کشور خروجی">
+                  <span class="track"><span class="knob"></span></span>
+                </label>
+                <span class="ctrl-state" id="autoProfileLabel">ENABLED</span>
+              </div>
+              <span class="ctrl-hint">Timezone, locale, geo, canvas, WebGL and audio all derive from the measured exit country.</span>
+            </div>
+
+            <div class="row-2" id="manualProfile" hidden>
+              <div class="ctrl">
+                <span class="ctrl-label">TIMEZONE</span>
+                <input type="text" class="field-input" id="optTimezone" placeholder="Europe/Berlin" list="tzList">
+                <datalist id="tzList">
+                  <option value="Europe/Berlin">Europe/Berlin (Germany)</option>
+                  <option value="America/New_York">America/New_York (US East)</option>
+                  <option value="America/Los_Angeles">America/Los_Angeles (US West)</option>
+                  <option value="Europe/Amsterdam">Europe/Amsterdam (Netherlands)</option>
+                  <option value="Europe/Paris">Europe/Paris (France)</option>
+                  <option value="Europe/London">Europe/London (UK)</option>
+                  <option value="Europe/Zurich">Europe/Zurich (Switzerland)</option>
+                  <option value="Asia/Singapore">Asia/Singapore (Singapore)</option>
+                  <option value="Asia/Tokyo">Asia/Tokyo (Japan)</option>
+                  <option value="Australia/Sydney">Australia/Sydney (Australia)</option>
+                  <option value="UTC">UTC</option>
+                </datalist>
+              </div>
+              <div class="ctrl">
+                <span class="ctrl-label">LANGUAGE</span>
+                <input type="text" class="field-input" id="optLanguage" placeholder="de-DE" list="langList">
+                <datalist id="langList">
+                  <option value="de-DE">de-DE (German)</option>
+                  <option value="en-US">en-US (English US)</option>
+                  <option value="en-GB">en-GB (English UK)</option>
+                  <option value="nl-NL">nl-NL (Dutch)</option>
+                  <option value="fr-FR">fr-FR (French)</option>
+                  <option value="ja-JP">ja-JP (Japanese)</option>
+                  <option value="zh-CN">zh-CN (Chinese)</option>
+                  <option value="pt-BR">pt-BR (Portuguese BR)</option>
+                  <option value="es-ES">es-ES (Spanish)</option>
+                </datalist>
+              </div>
+            </div>
+
+            <div class="ctrl">
+              <span class="ctrl-label">GEOLOCATION</span>
+              <select class="field-select" id="optGeolocation">
+                <option value="proxy">SPOOF TO EXIT COORDINATES</option>
+                <option value="block">BLOCK ENTIRELY</option>
+                <option value="allow">ALLOW REAL - NOT RECOMMENDED</option>
+              </select>
+            </div>
+
+            <div class="check-grid">
+              <label class="check-item"><input type="checkbox" id="optCanvasNoise" class="check-input"><span class="check-text">Canvas noise</span></label>
+              <label class="check-item"><input type="checkbox" id="optWebglSpoof" class="check-input"><span class="check-text">WebGL vendor / renderer</span></label>
+              <label class="check-item"><input type="checkbox" id="optAudioNoise" class="check-input"><span class="check-text">AudioContext noise</span></label>
+              <label class="check-item"><input type="checkbox" id="optClientRectsNoise" class="check-input"><span class="check-text">ClientRects noise</span></label>
+              <label class="check-item"><input type="checkbox" id="optFontNoise" class="check-input"><span class="check-text">Font fingerprint noise</span></label>
+              <label class="check-item"><input type="checkbox" id="optScreenSpoof" class="check-input"><span class="check-text">Screen resolution</span></label>
+              <label class="check-item"><input type="checkbox" id="optTimezoneSpoof" class="check-input"><span class="check-text">Timezone</span></label>
+              <label class="check-item"><input type="checkbox" id="optLanguageSpoof" class="check-input"><span class="check-text">Language</span></label>
+              <label class="check-item"><input type="checkbox" id="optPlatformSpoof" class="check-input"><span class="check-text">Platform / hardware</span></label>
+            </div>
+
+            <div class="ctrl">
+              <label class="check-item check-item-wide"><input type="checkbox" id="optCompatMode" class="check-input"><span class="check-text">Compatibility mode: let listed sites bypass the tunnel</span></label>
+              <p class="note">OFF keeps every host on the tunnel: one IP, one timezone, one language, no exceptions. Turning it ON sends the listed sites DIRECT and stops rewriting their Accept-Language, so those sites see your REAL IP while the page still reports the spoofed locale - that mismatch is visible to them. Only enable it if a specific site refuses to work.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- 04 WEBRTC -->
+        <section class="panel-card" id="p-rtc" hidden>
+          <div class="pc-head">
+            <span class="pc-num">04</span>
+            <span class="pc-title">WEBRTC</span>
+            <span class="pc-tag">UDP / ICE</span>
+          </div>
+          <div class="pc-body">
+            <div class="ctrl">
+              <span class="ctrl-label">IP HANDLING POLICY</span>
+              <select class="field-select" id="optWebrtcPolicy">
+                <option value="disable_non_proxied_udp">DISABLE NON-PROXIED UDP - RECOMMENDED</option>
+                <option value="default_public_interface_only">PUBLIC INTERFACE ONLY</option>
+                <option value="default_public_and_private_interfaces">PUBLIC + PRIVATE</option>
+                <option value="default">NO RESTRICTION</option>
+              </select>
+            </div>
+            <div class="ctrl">
+              <span class="ctrl-label">SDP CANDIDATE MASKING</span>
+              <div class="ctrl-line">
+                <label class="asg-switch">
+                  <input type="checkbox" id="optWebrtcMask" aria-label="ماسک‌کردن کاندیدهای SDP">
+                  <span class="track"><span class="knob"></span></span>
+                </label>
+                <span class="ctrl-state" id="webrtcMaskLabel">ENABLED</span>
+              </div>
+              <span class="ctrl-hint">srflx and host candidates are stripped; only relay and mDNS survive.</span>
+            </div>
+            <div class="ctrl">
+              <span class="ctrl-label">EXIT-NODE SPOOFING</span>
+              <div class="ctrl-line">
+                <label class="asg-switch">
+                  <input type="checkbox" id="optWebrtcSpoofExit" aria-label="جعل نود خروجی WebRTC">
+                  <span class="track"><span class="knob"></span></span>
+                </label>
+                <span class="ctrl-state" id="webrtcSpoofExitLabel">ENABLED</span>
+              </div>
+              <span class="ctrl-hint">Fabricate srflx/host candidates with exit VPN country IP. Sites see plausible exit-node identity.</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 05 TUNNEL -->
+        <section class="panel-card" id="p-tunnel" hidden>
+          <div class="pc-head">
+            <span class="pc-num">05</span>
+            <span class="pc-title">TUNNEL</span>
+            <span class="pc-tag">MODE + KILL-SWITCH</span>
+          </div>
+          <div class="pc-body">
+            <div class="ctrl">
+              <span class="ctrl-label">TUNNEL MODE</span>
+              <div class="tunnel-mode-options-compact">
+                <div class="tunnel-mode-option-compact">
+                  <input type="radio" name="tunnelMode" value="system" id="optTunnelModeSystem" class="tunnel-mode-radio-compact">
+                  <label for="optTunnelModeSystem" class="tunnel-mode-btn-compact" data-mode="system">
+                    <span class="tunnel-mode-icon-compact">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+                    </span>
+                    <span class="tunnel-mode-text-compact">
+                      <span class="tunnel-mode-label-compact">SYSTEM VPN</span>
+                      <span class="tunnel-mode-desc-compact">OS-level tunnel interface</span>
+                    </span>
+                    <span class="tunnel-mode-indicator"></span>
+                  </label>
+                </div>
+                <div class="tunnel-mode-option-compact">
+                  <input type="radio" name="tunnelMode" value="proxy" id="optTunnelModeProxy" class="tunnel-mode-radio-compact">
+                  <label for="optTunnelModeProxy" class="tunnel-mode-btn-compact" data-mode="proxy">
+                    <span class="tunnel-mode-icon-compact">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                    </span>
+                    <span class="tunnel-mode-text-compact">
+                      <span class="tunnel-mode-label-compact">PROXY VPN</span>
+                      <span class="tunnel-mode-desc-compact">Configured proxy on port</span>
+                    </span>
+                    <span class="tunnel-mode-indicator"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+            <div class="ctrl">
+              <span class="ctrl-label">KILL-SWITCH / FAIL-CLOSED</span>
+              <div class="ctrl-line">
+                <label class="asg-switch">
+                  <input type="checkbox" id="optKillSwitch" aria-label="کشندهٔ قطع اتصال (fail-closed)">
+                  <span class="track"><span class="knob"></span></span>
+                </label>
+                <span class="ctrl-state" id="killSwitchLabel">ARMED</span>
+              </div>
+              <span class="ctrl-hint">Blocks all traffic while the tunnel is down. Iranian domains stay exempt.</span>
+            </div>
+            <div class="row-2">
+              <div class="ctrl">
+                <span class="ctrl-label">PROBE INTERVAL / SEC</span>
+                <input type="number" class="field-input" id="optProbeInterval" value="15" min="5" max="300">
+              </div>
+              <div class="ctrl">
+                <span class="ctrl-label">FAIL TOLERANCE</span>
+                <input type="number" class="field-input" id="optFailTolerance" value="3" min="1" max="10">
+                <span class="ctrl-hint">قبل از اعلام «قطع» و اعلان؛ بلاک fail-closed از اولین probe ناموفق فعال است و این عدد آن را به تعویق نمی‌اندازد.</span>
+              </div>
+            </div>
+            <div class="ctrl">
+              <span class="ctrl-label">NOTIFICATIONS</span>
+              <div class="ctrl-line">
+                <label class="asg-switch">
+                  <input type="checkbox" id="optNotify" aria-label="اعلان‌های وضعیت تونل">
+                  <span class="track"><span class="knob"></span></span>
+                </label>
+                <span class="ctrl-state" id="notifyLabel">ENABLED</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 06 HARDENING -->
+        <section class="panel-card" id="p-hard" hidden>
+          <div class="pc-head">
+            <span class="pc-num">06</span>
+            <span class="pc-title">HARDENING</span>
+            <span class="pc-tag">ADVANCED</span>
+          </div>
+          <div class="pc-body">
+            <div class="check-grid">
+              <label class="check-item"><input type="checkbox" id="optStrictMode" class="check-input"><span class="check-text">Strict mode: zero tolerance</span></label>
+              <label class="check-item"><input type="checkbox" id="optBlockNonProxiedUDP" class="check-input"><span class="check-text">Block non-proxied UDP</span></label>
+              <label class="check-item"><input type="checkbox" id="optEnforceProfile" class="check-input"><span class="check-text">Enforce geo-profile consistency</span></label>
+              <label class="check-item"><input type="checkbox" id="optZeroLeak" class="check-input"><span class="check-text">Zero-leak policy: all vectors</span></label>
+            </div>
+
+            <div class="actions">
+              <button class="btn btn-primary" id="btnApply">APPLY CONFIG</button>
+              <button class="btn" id="btnTest">TEST FINGERPRINT</button>
+              <button class="btn btn-danger" id="btnReset">RESET</button>
+            </div>
+
+            <p class="note" id="footerNote">AntiSanction Guard v3 - Nerdy Prince Security Architecture. No telemetry, no remote calls.</p>
+          </div>
+        </section>
+
+      </main>
+    </div>
+  </div>
+
+  <script src="fx-compat.js"></script>
+  <script src="theme.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

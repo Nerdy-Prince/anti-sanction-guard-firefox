@@ -1,0 +1,424 @@
+/* ================================================================
+   AntiSanction Guard v2 - popup.css
+   Fixed 384px panel. Layout only; tokens live in theme.css.
+   Order: header, tunnel status, warnings, system VPN, tunnel mode,
+   telemetry, leak checklist, actions, footer.
+   ================================================================ */
+
+.popup-body {
+  width: 384px;
+  min-height: 560px;
+  overflow-x: hidden;
+}
+
+#asgField {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.5;
+}
+
+.shell {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  /* Top inset clears the fixed corner watermarks above the header. */
+  padding: 20px 12px 14px;
+  animation: asg-in 0.35s ease-out both;
+}
+
+/* ================================================================
+   HEADER
+   ================================================================ */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: var(--r-sm);
+  background: radial-gradient(circle at 50% 24%, rgba(62, 232, 210, 0.22), transparent 70%), rgba(7, 18, 26, 0.58);
+  border: 1px solid rgba(230, 192, 122, 0.34);
+  box-shadow: inset 0 1px 0 rgba(143, 251, 233, 0.14), 0 0 16px -7px rgba(62, 232, 210, 0.8);
+}
+.brand-mark svg { width: 25px; height: 25px; display: block; }
+
+.brand-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.brand-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+}
+.brand-sub {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.header-right { display: flex; align-items: center; gap: 8px; flex: none; }
+.toggle-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--cyan);
+}
+
+/* ================================================================
+   TUNNEL STATUS
+   ================================================================ */
+
+.hero {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+}
+.hero .protect-ring { width: 84px; height: 84px; position: relative; z-index: 1; }
+.hero-side { position: relative; z-index: 1; }
+
+/* A perspective grid floor inside the hero: the status card reads as a
+   holographic chamber rather than a flat rectangle. Pure CSS, no layout
+   cost, clipped to the card. */
+.hero-holo {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.hero-holo::before {
+  content: "";
+  position: absolute;
+  left: -22%;
+  right: -22%;
+  bottom: -66%;
+  height: 155%;
+  background-image:
+    linear-gradient(rgba(62, 232, 210, 0.13) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(62, 232, 210, 0.13) 1px, transparent 1px);
+  background-size: 17px 17px;
+  transform: perspective(190px) rotateX(63deg);
+  transform-origin: 50% 100%;
+  -webkit-mask-image: linear-gradient(to top, #000 0%, transparent 76%);
+  mask-image: linear-gradient(to top, #000 0%, transparent 76%);
+  opacity: 0.62;
+}
+.hero-holo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 82% 8%, rgba(143, 251, 233, 0.13), transparent 62%);
+}
+
+.hero-side { display: flex; flex-direction: column; gap: 9px; min-width: 0; flex: 1; }
+
+.hero .chip {
+  align-self: flex-start;
+  align-items: flex-start;
+  max-width: 100%;
+  padding: 5px 9px;
+  border-radius: var(--r-sm);
+  font-size: 10.5px;
+  line-height: 1.45;
+  letter-spacing: 0.03em;
+  /* the state sentence must wrap, never lose a word to an ellipsis */
+  white-space: normal;
+  text-align: start;
+}
+.hero .chip .dot { margin-top: 4px; }
+
+/* Kill-switch seal tag: only visible while the block rule is actually armed.
+   Sits under the status chip, never overlapping it, so the layout stays within
+   the popup width in both states. */
+.hero-side .seal-tag {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: var(--r-sm);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  color: var(--red);
+  border: 1px solid var(--red-dim, var(--line-2));
+  background: var(--bad-soft, transparent);
+  white-space: nowrap;
+}
+
+.hero-meta { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.hm-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--line);
+}
+.hm-row:last-child { border-bottom: none; }
+.hm-row .asg-label { flex: none; font-size: 10px; }
+.hm-val {
+  font-size: 11px;
+  color: var(--text);
+  text-align: left;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* machine data: Latin order inside the RTL shell, so "11.5755, 48.1374"
+     never paints as "11.5755 ,48.1374" */
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+.hero-clock { font-family: var(--font-mono); font-weight: 600; color: var(--cyan); }
+
+/* ================================================================
+   REAL IP WARNING
+   ================================================================ */
+
+.warn-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: var(--r-sm);
+  background: var(--bad-soft);
+  border: 1px solid rgba(229, 84, 78, 0.32);
+  animation: warn-pulse 1.8s ease-in-out infinite;
+}
+.warn-strip[hidden] { display: none; }
+.warn-strip .asg-label { color: var(--red-2); }
+.warn-val {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--red-2);
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+@keyframes warn-pulse {
+  0%, 100% { background: rgba(229, 84, 78, 0.06); }
+  50%      { background: rgba(229, 84, 78, 0.14); }
+}
+
+/* ================================================================
+   SYSTEM VPN BANNER
+   ================================================================ */
+
+.vpn-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 11px;
+  border-radius: var(--r-sm);
+  background: var(--ok-soft);
+  border: 1px solid rgba(45, 212, 191, 0.24);
+}
+.vpn-banner[hidden] { display: none; }
+
+.vpn-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.vpn-title {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cyan);
+}
+.vpn-detail {
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.vpn-side { display: flex; align-items: center; gap: 8px; flex: none; }
+.vpn-auto-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.asg-switch-sm .track { width: 34px; height: 19px; }
+.asg-switch-sm .knob { width: 13px; height: 13px; top: 2px; left: 2px; }
+.asg-switch-sm input:checked + .track .knob { transform: translateX(15px); }
+
+/* ================================================================
+   TUNNEL MODE
+   ================================================================ */
+
+.tunnel-mode-panel { padding: 12px; }
+
+.tunnel-mode-header { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.tunnel-mode-header .asg-label { flex: 1; }
+
+.tunnel-mode-state {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cyan);
+}
+
+.tunnel-mode-selector { display: flex; gap: 8px; }
+.tunnel-mode-option-wrapper { flex: 1; min-width: 0; position: relative; }
+
+.tunnel-mode-radio {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.tunnel-mode-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.tunnel-mode-btn:hover { border-color: var(--line-3); background: var(--panel-hot); }
+.tunnel-mode-radio:checked + .tunnel-mode-btn {
+  border-color: rgba(45, 212, 191, 0.5);
+  background: var(--ok-soft);
+}
+.tunnel-mode-radio:focus-visible + .tunnel-mode-btn {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+.tunnel-mode-icon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-xs);
+  background: rgba(226, 240, 255, 0.04);
+  border: 1px solid var(--line);
+}
+.tunnel-mode-icon svg { width: 18px; height: 18px; stroke: var(--muted); transition: stroke 0.15s ease; }
+.tunnel-mode-radio:checked + .tunnel-mode-btn .tunnel-mode-icon svg { stroke: var(--cyan); }
+
+.tunnel-mode-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.tunnel-mode-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.tunnel-mode-desc {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+.tunnel-mode-radio:checked + .tunnel-mode-btn .tunnel-mode-label { color: var(--cyan); }
+
+/* ================================================================
+   TELEMETRY
+   ================================================================ */
+
+.kpi-grid { grid-template-columns: 1fr 1fr; }
+
+/* ================================================================
+   LEAK CHECKLIST
+   ================================================================ */
+
+.panel { padding: 0; overflow: hidden; }
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: rgba(226, 240, 255, 0.02);
+  border-bottom: 1px solid var(--line);
+}
+.scan-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--cyan);
+}
+
+.panel .scan-bar { margin: 12px 12px 4px; }
+.panel .checks { padding: 0 12px; }
+.panel .webrtc-row { margin: 4px 12px 12px; }
+
+.check-item { padding: 4px 0; }
+.check-text { font-size: 11px; }
+.webrtc-row b { color: var(--text); }
+
+/* ================================================================
+   ACTIONS + FOOTER
+   ================================================================ */
+
+.actions .btn:first-child { flex: 1.4; }
+
+#footerNote {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  color: var(--faint);
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.asg-sign { padding: 4px 8px 4px 6px; gap: 7px; }
+.asg-sign .sign-glyph { width: 24px; height: 24px; }
+.asg-sign .sign-name { font-size: 10px; }
+.asg-sign .sign-role { font-size: 10px; }
+
+/* ================================================================
+   PROTECTION LEVEL panel shell
+   The dial itself (.level-track/.level-step/.level-now/.level-blurb)
+   is shared with the options page and lives in theme.css.
+   ================================================================ */
+
+.level-panel {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.level-panel[hidden] { display: none; }
+
+.level-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }

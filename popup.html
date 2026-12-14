@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="dark">
+  <title>نگهبان ضد تحریم</title>
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="signature.css">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body class="popup-body">
+
+  <canvas id="asgField" aria-hidden="true"></canvas>
+  <div class="asg-scanlines" aria-hidden="true"></div>
+
+  <div class="np-watermark-layer" aria-hidden="true">
+    <div class="np-watermark np-wm-tl">ZERO TRUST</div>
+    <div class="np-watermark np-wm-tr">NO TELEMETRY</div>
+    <div class="np-watermark np-wm-bl">NERDY PRINCE</div>
+    <div class="np-watermark np-wm-br">ASG / V3</div>
+  </div>
+
+  <div class="shell">
+
+    <!-- ============ HEADER ============ -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="np-crest" viewBox="0 0 32 32" focusable="false">
+            <path class="np-crown" d="M5 4 L10.5 8.5 L16 2.5 L21.5 8.5 L27 4 L25.4 11.2 L6.6 11.2 Z"/>
+            <path class="np-crown-line" d="M6.6 9.6 H25.4 M5 4 L10.5 8.5 L16 2.5 L21.5 8.5 L27 4"/>
+            <circle class="np-gem" cx="5" cy="3.6" r="1.4"/>
+            <circle class="np-gem" cx="16" cy="2.4" r="1.6"/>
+            <circle class="np-gem" cx="27" cy="3.6" r="1.4"/>
+            <path class="np-shield" d="M16 11.8 L26.4 14.3 V21 C26.4 25.9 21.8 29.1 16 30.7 C10.2 29.1 5.6 25.9 5.6 21 V14.3 Z"/>
+            <path class="np-bevel" d="M16 13.2 L24.8 15.2 V20.8 C24.8 24.7 21 27.6 16 29 C11 27.6 7.2 24.7 7.2 20.8 V15.2 Z"/>
+            <text class="np-letter" x="16" y="24.2" text-anchor="middle">NP</text>
+            <circle class="np-key" cx="16" cy="27.4" r="1"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">نگهبان ضد تحریم</span>
+          <span class="brand-sub">ANTISANCTION GUARD</span>
+        </span>
+      </div>
+      <div class="header-right">
+        <span class="toggle-label" id="toggleLabel">ACTIVE</span>
+        <label class="asg-switch" title="Protection on / off">
+          <input type="checkbox" id="masterToggle" checked aria-label="حفاظت روشن / خاموش">
+          <span class="track"><span class="knob"></span></span>
+        </label>
+      </div>
+    </header>
+
+    <!-- ============ TUNNEL STATUS ============ -->
+    <section class="card hero" id="heroCard">
+      <div class="hero-holo" aria-hidden="true"></div>
+      <div class="protect-ring" id="protectRing" data-state="unknown" role="img" aria-label="Protection state"></div>
+      <div class="hero-side">
+        <span class="chip unknown" id="statusPill">
+          <span class="dot"></span>
+          <span id="statusText" role="status" aria-live="polite">INITIALIZING...</span>
+        </span>
+        <span class="seal-tag" id="killSwitchTag" hidden>KILL-SWITCH ARMED</span>
+        <div class="hero-meta">
+          <div class="hm-row">
+            <span class="asg-label">EXIT</span>
+            <span class="hm-val" id="geoCountry">—</span>
+          </div>
+          <div class="hm-row">
+            <span class="asg-label">CITY</span>
+            <span class="hm-val" id="geoCity">—</span>
+          </div>
+          <div class="hm-row">
+            <span class="asg-label">EXIT CLOCK</span>
+            <span class="hm-val hero-clock" id="exitClock">--:--:--</span>
+          </div>
+          <div class="hm-row">
+            <span class="asg-label">PROFILE</span>
+            <span class="hm-val" id="profileMatch">—</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ PROTECTION LEVEL ============ -->
+    <section class="card level-panel" id="levelPanel">
+      <div class="level-head">
+        <span class="asg-label">PROTECTION LEVEL</span>
+        <span class="level-now" id="levelNow">—</span>
+      </div>
+      <div class="level-track" id="levelTrack" role="radiogroup" aria-label="سطح حفاظت"></div>
+      <p class="level-blurb" id="levelBlurb">—</p>
+      <div class="level-actions">
+        <span class="level-site" id="levelSite" hidden></span>
+        <button class="btn btn-mini" id="btnSoften" type="button" hidden
+          title="نویزهای سنگین فقط برای همین سایت کم می‌شوند؛ تونل، تایم‌زون و زبان دست‌نخورده می‌مانند">این سایت خراب است</button>
+        <button class="btn btn-mini" id="btnRestore" type="button" hidden>بازگردانی</button>
+      </div>
+    </section>
+
+    <!-- ============ REAL IP WARNING ============ -->
+    <div class="warn-strip" id="realIpLine" hidden>
+      <span class="asg-label">REAL IP EXPOSED</span>
+      <span class="warn-val" id="realIpVal">—</span>
+    </div>
+
+    <!-- ============ SYSTEM VPN ============ -->
+    <section class="vpn-banner" id="vpnBanner" hidden>
+      <div class="vpn-info">
+        <span class="vpn-title">SYSTEM VPN DETECTED</span>
+        <span class="vpn-detail" id="vpnDetail">Full-tunnel active - adapting profile...</span>
+      </div>
+      <div class="vpn-side">
+        <span class="chip up" id="vpnChip"><span class="dot"></span><span>ADAPTED</span></span>
+        <label class="asg-switch asg-switch-sm" title="Follow the system VPN exit">
+          <input type="checkbox" id="vpnAutoAdapt" checked aria-label="هم‌راستایی خودکار با VPN سیستم">
+          <span class="track"><span class="knob"></span></span>
+        </label>
+        <span class="vpn-auto-label">AUTO</span>
+      </div>
+    </section>
+
+    <!-- ============ TUNNEL MODE ============ -->
+    <section class="card tunnel-mode-panel" id="tunnelModePanel">
+      <div class="tunnel-mode-header">
+        <span class="asg-label">TUNNEL MODE</span>
+        <span class="tunnel-mode-state" id="tunnelModeState">ACTIVE</span>
+        <label class="asg-switch asg-switch-sm" title="Tunnel protection on / off">
+          <input type="checkbox" id="tunnelEnabled" checked aria-label="حفاظت تونل روشن / خاموش">
+          <span class="track"><span class="knob"></span></span>
+        </label>
+      </div>
+      <div class="tunnel-mode-selector" id="tunnelModeSelector">
+        <div class="tunnel-mode-option-wrapper">
+          <input type="radio" name="tunnelMode" value="system" id="btnModeSystem" class="tunnel-mode-radio">
+          <label for="btnModeSystem" class="tunnel-mode-btn" data-mode="system">
+            <span class="tunnel-mode-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+            </span>
+            <span class="tunnel-mode-text">
+              <span class="tunnel-mode-label">SYSTEM VPN</span>
+              <span class="tunnel-mode-desc">OS-level tunnel</span>
+            </span>
+          </label>
+        </div>
+        <div class="tunnel-mode-option-wrapper">
+          <input type="radio" name="tunnelMode" value="proxy" id="btnModeProxy" class="tunnel-mode-radio">
+          <label for="btnModeProxy" class="tunnel-mode-btn" data-mode="proxy">
+            <span class="tunnel-mode-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            </span>
+            <span class="tunnel-mode-text">
+              <span class="tunnel-mode-label">PROXY VPN</span>
+              <span class="tunnel-mode-desc">Configured proxy</span>
+            </span>
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ TELEMETRY ============ -->
+    <section class="kpi-grid" aria-label="Telemetry">
+      <div class="kpi">
+        <div class="k-label">EXIT IP</div>
+        <div class="k-value accent" id="exitIp">—</div>
+      </div>
+      <div class="kpi">
+        <div class="k-label">LATENCY</div>
+        <div class="k-value" id="latency">—</div>
+      </div>
+      <div class="kpi">
+        <div class="k-label">TIMEZONE</div>
+        <div class="k-value" id="tz">—</div>
+      </div>
+      <div class="kpi">
+        <div class="k-label">LOCALE</div>
+        <div class="k-value" id="lang">—</div>
+      </div>
+      <div class="kpi">
+        <div class="k-label">COORDS</div>
+        <div class="k-value" id="coords">—</div>
+      </div>
+      <div class="kpi">
+        <div class="k-label">ASN</div>
+        <div class="k-value" id="isp">—</div>
+      </div>
+    </section>
+
+    <!-- ============ LEAK CHECKLIST ============ -->
+    <section class="card panel" id="integrityPanel">
+      <div class="panel-head">
+        <span class="asg-label">LEAK CHECKLIST</span>
+        <span class="scan-count" id="scanCount">0/14</span>
+      </div>
+      <div class="scan-bar" aria-hidden="true"><span id="scanFill"></span></div>
+      <ul id="checkList" class="checks"></ul>
+      <div class="webrtc-row">
+        <span class="asg-label">WEBRTC LEAK TEST</span>
+        <b class="asg-mono" id="webrtcResult">PENDING</b>
+      </div>
+    </section>
+
+    <!-- ============ EXIT-NODE QUALITY ============ -->
+    <section class="card panel" id="qualityPanel">
+      <div class="panel-head">
+        <span class="asg-label">EXIT-NODE QUALITY</span>
+        <button class="btn btn-mini" id="btnQuality" type="button">CHECK</button>
+      </div>
+      <ul id="qualityList" class="checks">
+        <li class="check-item"><span class="check-text">Press CHECK to read your exit's public registry record (who it is registered to, where, and whether the name gives it away).</span></li>
+      </ul>
+    </section>
+
+    <!-- ============ ACTIONS ============ -->
+    <div class="actions">
+      <button class="btn btn-primary" id="btnProbe">RE-SCAN</button>
+      <button class="btn" id="btnGeo">GEO</button>
+      <button class="btn" id="btnOptions">SETTINGS</button>
+    </div>
+
+    <footer class="asg-foot">
+      <span id="footerNote">IRAN DIRECT / ALL ELSE TUNNEL</span>
+      <a class="asg-sign" href="https://github.com/Nerdy-Prince" target="_blank" rel="noopener noreferrer" title="Crafted by Nerdy Prince">
+        <span class="sign-glyph" aria-hidden="true">
+          <svg class="np-crest" viewBox="0 0 32 32" focusable="false">
+            <path class="np-crown" d="M5 4 L10.5 8.5 L16 2.5 L21.5 8.5 L27 4 L25.4 11.2 L6.6 11.2 Z"/>
+            <path class="np-crown-line" d="M6.6 9.6 H25.4 M5 4 L10.5 8.5 L16 2.5 L21.5 8.5 L27 4"/>
+            <circle class="np-gem" cx="5" cy="3.6" r="1.4"/>
+            <circle class="np-gem" cx="16" cy="2.4" r="1.6"/>
+            <circle class="np-gem" cx="27" cy="3.6" r="1.4"/>
+            <path class="np-shield" d="M16 11.8 L26.4 14.3 V21 C26.4 25.9 21.8 29.1 16 30.7 C10.2 29.1 5.6 25.9 5.6 21 V14.3 Z"/>
+            <path class="np-bevel" d="M16 13.2 L24.8 15.2 V20.8 C24.8 24.7 21 27.6 16 29 C11 27.6 7.2 24.7 7.2 20.8 V15.2 Z"/>
+            <text class="np-letter" x="16" y="24.2" text-anchor="middle">NP</text>
+            <circle class="np-key" cx="16" cy="27.4" r="1"/>
+          </svg>
+        </span>
+        <span class="sign-words">
+          <span class="sign-name">نردی پرینس</span>
+          <span class="sign-role">NERDY PRINCE</span>
+        </span>
+      </a>
+      <span class="asg-links">
+        <a href="https://x.com/Nerdy_Prince1" target="_blank" rel="noopener noreferrer" title="@Nerdy_Prince1 on X">𝕏 @Nerdy_Prince1</a>
+      </span>
+    </footer>
+  </div>
+
+  <script src="fx-compat.js"></script>
+  <script src="theme.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

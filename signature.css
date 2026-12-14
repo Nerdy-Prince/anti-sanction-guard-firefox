@@ -1,0 +1,90 @@
+/* ================================================================
+   AntiSanction Guard v2 — signature.css
+   The Nerdy Prince maker's mark: a crowned NP crest plus the wordmark.
+   Pure CSS + inline SVG, no remote assets. The crown is the only gold
+   in the product; everything else is signal cyan.
+   ================================================================ */
+
+.asg-sign {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 11px 5px 7px;
+  text-decoration: none;
+  color: inherit;
+  background:
+    linear-gradient(135deg, rgba(230, 192, 122, 0.07), transparent 46%),
+    var(--panel-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-sm);
+  box-shadow: var(--shadow-inset), 0 6px 16px -12px rgba(0, 0, 0, 0.9);
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s ease;
+}
+.asg-sign:hover {
+  border-color: rgba(230, 192, 122, 0.5);
+  background: var(--panel-hot);
+  transform: translateY(-1px);
+}
+.asg-sign:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+.sign-glyph {
+  display: inline-flex;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-xs);
+  background:
+    radial-gradient(circle at 50% 30%, rgba(62, 232, 210, 0.16), transparent 66%),
+    #07121a;
+  border: 1px solid rgba(62, 232, 210, 0.22);
+  box-shadow: inset 0 1px 0 rgba(143, 251, 233, 0.12), 0 0 12px -6px rgba(62, 232, 210, 0.6);
+  padding: 2px;
+}
+.sign-glyph svg { width: 100%; height: 100%; display: block; }
+
+.sign-words { display: flex; flex-direction: column; gap: 1px; line-height: 1.18; }
+.sign-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: 0.01em;
+}
+.sign-role {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+/* Compact variant used inside the 384px popup footer. */
+.popup-body .asg-sign { gap: 7px; padding: 4px 8px 4px 6px; }
+.popup-body .sign-glyph { width: 25px; height: 25px; }
+.popup-body .sign-name { font-size: 10px; }
+.popup-body .sign-role { font-size: 10px; }
+
+/* --- Nerdy Prince social signature: GitHub + X, next to the maker's mark --- */
+.asg-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: 8px;
+}
+.asg-links a {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--muted, var(--gold));
+  padding: 3px 9px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  transition: color 0.18s ease, border-color 0.18s ease;
+}
+.asg-links a:hover { color: var(--gold); border-color: rgba(230, 192, 122, 0.5); }
+.asg-links a:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+@media (prefers-contrast: high) {
+  .asg-sign { border-color: var(--gold); }
+  .sign-role { color: var(--gold-2); }
+}

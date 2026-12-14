@@ -1,0 +1,21 @@
+{
+  "name": "anti-sanction-guard-firefox",
+  "version": "3.3.0",
+  "description": "AntiSanction Guard (Firefox) - a Manifest V3 WebExtension for Firefox: fail-closed anti-sanction tunnel using proxy.onRequest routing, real system-proxy/system-VPN detection via proxy.settings, geo-aligned fingerprint spoofing, per-install noise, an exit-node quality check, and always-DIRECT Iranian domains. By Nerdy Prince.",
+  "private": true,
+  "author": "Nerdy Prince",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node test/firefox-routing-test.js && node test/privacy-audit.js && node test/spoof-harness-test.js && node test/spoof-load-test.js",
+    "test:routing": "node test/firefox-routing-test.js",
+    "test:live": "node test/firefox-smoke.mjs",
+    "lint": "web-ext lint --source-dir . --ignore-files \"test/**\" \"dist/**\" \"scripts/**\" \"scratch/**\" \"web-ext-artifacts/**\"",
+    "build": "node scripts/package-firefox.mjs"
+  },
+  "devDependencies": {
+    "web-ext": "^8.0.0",
+    "sharp": "^0.35.5"
+  }
+}

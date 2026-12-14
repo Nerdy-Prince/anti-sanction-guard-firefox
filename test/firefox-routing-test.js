@@ -1,0 +1,394 @@
+// ================================================================
+// firefox-routing-test.js
+// ================================================================
+// Firefox port of the core background tests. It loads the SAME background.js
+// into a vm with a FIREFOX-SHAPED api shim (browser.* promise API +
+// proxy.onRequest + proxy.settings + dNR), and verifies the parts that are
+// specific to this port:
+//
+//   1. proxy.onRequest routing mirrors FindProxyForURL exactly:
+//        - Iranian domains / .ir  -> direct
+//        - bypass / compat        -> direct
+//        - loopback / intranet    -> direct
+//        - everything else        -> the tunnel ProxyInfo (SOCKS5 + proxyDNS)
+//   2. System-proxy detection via proxy.settings:
+//        - manual / autoConfig / autoDetect / controlled_by_other -> detected
+//        - plain "system" (factory default, no proxy)             -> NOT detected
+//        - a detected system proxy DEFERS (no opinion) instead of
+//          overriding the OS route, and the extension proxy is not layered on.
+//   3. Fail-closed kill-switch armed in warm-up, lifted on success.
+//   4. Firefox dNR compatibility: every rule the engine emits uses only the
+//      Firefox ResourceType enum and canonical domains (a rejected rule would
+//      silently drop the block).
+//
+// Run: node test/firefox-routing-test.js
+"use strict";
+
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+const SRC = path.join(__dirname, "..", "background.js");
+const REAL_IP = "198.51.100.1";
+const EXIT_IP = "203.0.113.9";
+
+let failures = 0, checks = 0;
+function ok(cond, label) {
+  checks++;
+  if (cond) console.log("  ok  " + label);
+  else { failures++; console.log("  FAIL " + label); }
+}
+
+// The Firefox ResourceType enum (from toolkit schemas/declarative_net_request).
+const FF_RESOURCE_TYPES = new Set([
+  "main_frame", "sub_frame", "stylesheet", "script", "image", "object",
+  "object_subrequest", "xmlhttprequest", "xslt", "ping", "beacon", "xml_dtd",
+  "font", "media", "websocket", "csp_report", "imageset", "web_manifest",
+  "speculative", "json", "other"
+]);
+const CANONICAL = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+
+function makeFirefox(opts = {}) {
+  const store = {};
+  const sessionStore = {};
+  const dynamicRules = [];
+  const notifications = [];
+  const alarmCalls = [];
+  const storageListeners = [];
+  let proxyValue = opts.proxyValue || {
+    value: { proxyType: "none" },
+    levelOfControl: "controllable_by_this_extension"
+  };
+  let webrtcPolicy = null;
+  const routeListeners = [];
+  const proxyErrors = [];
+
+  const browser = {
+    runtime: {
+      id: "test-extension-id",
+      lastError: null,
+      onInstalled: { addListener() {} },
+      onStartup: { addListener() {} },
+      onMessage: { addListener() {} },
+      sendMessage: () => Promise.resolve({ ok: true })
+    },
+    storage: {
+      session: {
+        async get(k) {
+          const out = {};
+          if (typeof k === "string") { if (k in sessionStore) out[k] = clone(sessionStore[k]); }
+          else if (Array.isArray(k)) { for (const x of k) if (x in sessionStore) out[x] = clone(sessionStore[x]); }
+          else if (k == null) for (const x of Object.keys(sessionStore)) out[x] = clone(sessionStore[x]);
+          return out;
+        },
+        async set(obj) { for (const [k, v] of Object.entries(obj)) sessionStore[k] = clone(v); },
+        async remove(keys) { for (const k of (Array.isArray(keys) ? keys : [keys])) delete sessionStore[k]; }
+      },
+      local: {
+        async get(k) {
+          const out = {};
+          if (typeof k === "string") { if (k in store) out[k] = clone(store[k]); }
+          else if (Array.isArray(k)) { for (const x of k) if (x in store) out[x] = clone(store[x]); }
+          else if (k == null) for (const x of Object.keys(store)) out[x] = clone(store[x]);
+          return out;
+        },
+        async set(obj) {
+          const changes = {};
+          for (const [k, v] of Object.entries(obj)) {
+            changes[k] = { oldValue: store[k], newValue: clone(v) };
+            store[k] = clone(v);
+          }
+          for (const fn of storageListeners) fn(changes, "local");
+        }
+      },
+      onChanged: { addListener(fn) { storageListeners.push(fn); } }
+    },
+    proxy: {
+      settings: {
+        async get() { return clone(proxyValue); },
+        async set({ value }) { proxyValue = { value: clone(value), levelOfControl: "controlled_by_this_extension" }; },
+        async clear() { proxyValue = { value: { proxyType: "none" }, levelOfControl: "controllable_by_this_extension" }; }
+      },
+      onRequest: { addListener(fn) { routeListeners.push(fn); } },
+      onError: { addListener(fn) { proxyErrors.push(fn); } }
+    },
+    declarativeNetRequest: {
+      async updateDynamicRules({ removeRuleIds = [], addRules = [] }) {
+        for (const id of removeRuleIds) {
+          const i = dynamicRules.findIndex((r) => r.id === id);
+          if (i >= 0) dynamicRules.splice(i, 1);
+        }
+        for (const rule of addRules) {
+          // Emulate Firefox's strict validation: a resource type outside the
+          // enum, or a non-canonical domain, rejects the WHOLE update.
+          for (const t of (rule.condition?.resourceTypes || [])) {
+            if (!FF_RESOURCE_TYPES.has(t)) throw new Error("invalid resourceType " + t);
+          }
+          for (const d of (rule.condition?.excludedRequestDomains || [])) {
+            if (!CANONICAL.test(d)) throw new Error("invalid canonical domain " + d);
+          }
+          for (const d of (rule.condition?.excludedInitiatorDomains || [])) {
+            if (!CANONICAL.test(d)) throw new Error("invalid initiator domain " + d);
+          }
+          const i = dynamicRules.findIndex((x) => x.id === rule.id);
+          if (i >= 0) dynamicRules.splice(i, 1);
+          dynamicRules.push(clone(rule));
+        }
+      },
+      async getDynamicRules() { return dynamicRules.map(clone); }
+    },
+    privacy: {
+      network: {
+        webRTCIPHandlingPolicy: {
+          async set({ value }) { webrtcPolicy = value; },
+          async clear() { webrtcPolicy = null; },
+          async get() { return { value: webrtcPolicy || "default", levelOfControl: "controlled_by_this_extension" }; }
+        }
+      }
+    },
+    alarms: {
+      create(name, info) { alarmCalls.push({ name, info: clone(info || {}) }); },
+      async clear() { return true; },
+      onAlarm: { addListener() {} }
+    },
+    notifications: { async create(id, o) { notifications.push(o); return id; } },
+    webRequest: { onErrorOccurred: { addListener() {} }, onAuthRequired: { addListener() {} } },
+    webNavigation: {
+      onCommitted: { addListener() {} },
+      onCreatedNavigationTarget: { addListener() {} },
+      async getAllFrames({ tabId }) { return [{ tabId, frameId: 0, documentId: "doc-" + tabId, url: "https://example.com/" }]; }
+    },
+    tabs: {
+      async query() { return [{ id: 1, url: "https://example.com/", title: "Test" }]; },
+      onRemoved: { addListener() {} }
+    },
+    scripting: { async executeScript() { return [{ frameId: 0, result: null }]; } }
+  };
+
+  return {
+    browser, store, sessionStore, dynamicRules, notifications, alarmCalls,
+    routeListeners, proxyErrors,
+    getProxyValue: () => clone(proxyValue),
+    setProxyValue: (v) => { proxyValue = clone(v); },
+    getWebrtc: () => webrtcPolicy,
+    // Ask the registered onRequest listener what it would do for a URL.
+    route(url) {
+      const details = { url };
+      for (const fn of routeListeners) {
+        const r = fn(details);
+        if (r !== undefined) return r;
+      }
+      return undefined;
+    }
+  };
+}
+
+function clone(o) { return o === undefined ? o : JSON.parse(JSON.stringify(o)); }
+function jsonResp(obj) { const t = JSON.stringify(obj); return { ok: true, status: 200, text: async () => t, json: async () => obj }; }
+function textResp(t) { return { ok: true, status: 200, text: async () => t, json: async () => JSON.parse(t) }; }
+
+function buildContext(env, opts = {}) {
+  const fetchStub = async (url) => {
+    const u = String(url);
+    // Direct mode (nothing tunnelled): the real egress is Iran.
+    if (u.indexOf("ipapi.co") !== -1) {
+      if (opts.leak) return jsonResp({ ip: REAL_IP, country_code: "IR", country: "Iran" });
+      return jsonResp({ ip: EXIT_IP, country_code: "RU", country: "Russia", country_name: "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: "Europe/Moscow", org: "TestNet", isp: "TestNet" });
+    }
+    if (u.indexOf("ipwho.is") !== -1) {
+      if (opts.leak) return jsonResp({ success: true, ip: REAL_IP });
+      return jsonResp({ success: true, ip: EXIT_IP, country_code: "RU", country: "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: { id: "Europe/Moscow" }, connection: { isp: "TestNet", asn: 64500 } });
+    }
+    if (u.indexOf("ipinfo.io") !== -1) {
+      if (opts.leak) return jsonResp({ ip: REAL_IP, country: "IR" });
+      return jsonResp({ ip: EXIT_IP, country: "RU", city: "Moscow", loc: "55.7558,37.6173", org: "TestNet AS64500", timezone: "Europe/Moscow" });
+    }
+    if (u.indexOf("ipify.org") !== -1) return jsonResp({ ip: opts.leak ? REAL_IP : EXIT_IP });
+    if (u.indexOf("ifconfig.me") !== -1) {
+      if (opts.leak) return jsonResp({ ip_addr: REAL_IP, country_code: "IR", city: "Tehran" });
+      return jsonResp({ ip_addr: EXIT_IP, country_code: "RU", city: "Moscow", isp: "TestNet", latitude: 55.7558, longitude: 37.6173 });
+    }
+    return textResp("ip=" + (opts.leak ? REAL_IP : EXIT_IP) + "\nloc=" + (opts.leak ? "IR" : "RU") + "\n");
+  };
+
+  class AbortControllerShim { constructor() { this.signal = { aborted: false }; } abort() { this.signal.aborted = true; } }
+  const ctx = {
+    console, fetch: fetchStub, browser: env.browser, chrome: env.browser,
+    setTimeout, clearTimeout, setInterval, clearInterval,
+    AbortController: AbortControllerShim,
+    URL, crypto: globalThis.crypto, TextDecoder, TextEncoder
+  };
+  ctx.globalThis = ctx;
+  ctx.self = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(SRC, "utf8"), ctx, { filename: "background.js" });
+  return ctx;
+}
+
+async function main() {
+  // ---------------------------------------------------------------
+  // PART A: pure routing (no network) - the PAC analogue.
+  // ---------------------------------------------------------------
+  {
+    const env = makeFirefox();
+    const ctx = buildContext(env);
+    const hooks = ctx.__hooks();
+
+    console.log("A. routing decision (FindProxyForURL parity)");
+    const settings = JSON.parse(JSON.stringify(hooks.DEFAULT_SETTINGS));
+    settings.proxy = { scheme: "socks5", host: "127.0.0.1", port: 10808 };
+    const route = hooks.buildProxyRoute(settings, { available: true, hasAnyProxy: false }, false, true, "proxy");
+    ok(route.kind === "proxy", "proxy mode => route kind proxy");
+
+    const direct = (h) => hooks.routingDecisionForHost(h, route).direct;
+    ok(direct("digikala.com"), "digikala.com -> direct (Iranian .com)");
+    ok(direct("www.varzesh3.com"), "varzesh3.com subdomain -> direct");
+    ok(direct("example.ir"), "*.ir -> direct");
+    ok(direct("localhost"), "localhost -> direct (intranet)");
+    ok(direct("::1"), "IPv6 loopback -> direct");
+    ok(direct("192.168.1.10"), "RFC1918 IPv4 -> direct");
+    ok(!direct("google.com"), "google.com -> tunnel");
+    ok(!direct("example.com"), "example.com -> tunnel");
+    ok(!direct("2606:4700::1111"), "public IPv6 literal -> tunnel");
+    const d = hooks.routingDecisionForHost("example.com", route);
+    ok(d.direct === false && d.reason === "tunnel", "generic host routes to tunnel");
+
+    // The ProxyInfo shape Firefox requires.
+    const pi = hooks.proxyInfoForProxy(settings.proxy);
+    ok(pi.type === "socks" && pi.host === "127.0.0.1" && pi.port === 10808,
+      "socks5 -> ProxyInfo type 'socks' host/port");
+    ok(pi.proxyDNS === true, "SOCKS sets proxyDNS (no DNS leak)");
+
+    // The live listener returns a real ProxyInfo for a tunnel host, and a
+    // direct marker for an Iranian host.
+    hooks.setProxyRoute(route);
+    const r1 = env.route("https://example.com/");
+    const r2 = env.route("https://digikala.com/");
+    ok(r1 && r1.type === "socks", "onRequest returns SOCKS ProxyInfo for tunnel host");
+    ok(r2 && r2.type === "direct", "onRequest returns direct for Iranian host");
+
+    // system-proxy DEFER: a detected OS proxy drops the extension proxy so a
+    // tunnelled connection is never double-hopped.
+    const sysRoute = hooks.buildProxyRoute(settings, { available: true, hasAnyProxy: true, isSystem: true }, false, true, "system");
+    ok(sysRoute.kind === "defer" && !sysRoute.proxy,
+      "system proxy active => defer to OS (no extension proxy layered on)");
+  }
+
+  // ---------------------------------------------------------------
+  // PART B: system-proxy detection via proxy.settings.
+  // ---------------------------------------------------------------
+  {
+    console.log("B. system-proxy / VPN detection (proxy.settings)");
+    const cases = [
+      [{ proxyType: "manual", http: "127.0.0.1:8080" }, true, "manual proxy detected"],
+      [{ proxyType: "autoConfig", autoConfigUrl: "http://x/p.pac" }, true, "PAC proxy detected"],
+      [{ proxyType: "autoDetect" }, true, "WPAD auto-detect detected"],
+      [{ proxyType: "none" }, false, "no proxy => not detected"],
+      [{ proxyType: "system" }, false, "plain 'system' (factory default) => not assumed a route"]
+    ];
+    for (const [value, expectDetected, label] of cases) {
+      const env = makeFirefox({ proxyValue: { value, levelOfControl: "controllable_by_this_extension" } });
+      const ctx = buildContext(env);
+      const hooks = ctx.__hooks();
+      const info = await hooks.detectSystemVPN(true);
+      ok(info.detected === expectDetected, label);
+    }
+    // controlled_by_other_extensions is route evidence too.
+    {
+      const env = makeFirefox({ proxyValue: { value: { proxyType: "system" }, levelOfControl: "controlled_by_other_extensions" } });
+      const ctx = buildContext(env);
+      const hooks = ctx.__hooks();
+      const info = await hooks.detectSystemVPN(true);
+      ok(info.detected === true, "controlled_by_other_extensions => detected (a proxy manager owns the route)");
+      ok(info.systemProxy && info.systemProxy.levelOfControl === "controlled_by_other_extensions",
+        "systemProxy carries levelOfControl for the UI");
+    }
+    // A manual system proxy exposes its host:port to the UI ("like a normal port").
+    {
+      const env = makeFirefox({ proxyValue: { value: { proxyType: "manual", socks: "127.0.0.1:1080", socksVersion: 5 }, levelOfControl: "controllable_by_this_extension" } });
+      const ctx = buildContext(env);
+      const hooks = ctx.__hooks();
+      const info = await hooks.detectSystemVPN(true);
+      ok(info.systemProxy && info.systemProxy.host === "127.0.0.1" && info.systemProxy.port === 1080,
+        "manual SOCKS system proxy exposes host:1080 to the UI");
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // PART C: fail-closed kill-switch + Firefox dNR validity.
+  // ---------------------------------------------------------------
+  {
+    console.log("C. kill-switch + Firefox dNR compatibility");
+    const env = makeFirefox({ proxyValue: { value: { proxyType: "none" }, levelOfControl: "controllable_by_this_extension" } });
+    // The exit probe starts FAILING (proxy down), so no foreign exit can be
+    // measured and the tunnel must stay fail-closed in warmup.
+    let probeUp = false;
+    const ctx = (() => {
+      const fs2 = fs;
+      const fetchStub = async (url) => {
+        if (!probeUp) throw new Error("net::ERR_PROXY_CONNECTION_FAILED");
+        const u = String(url);
+        if (u.indexOf("ipapi.co") !== -1) return jsonResp({ ip: EXIT_IP, country_code: "RU", country: "Russia", country_name: "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: "Europe/Moscow", org: "TestNet", isp: "TestNet" });
+        if (u.indexOf("ipwho.is") !== -1) return jsonResp({ success: true, ip: EXIT_IP, country_code: "RU", country: "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: { id: "Europe/Moscow" }, connection: { isp: "TestNet", asn: 64500 } });
+        if (u.indexOf("ipinfo.io") !== -1) return jsonResp({ ip: EXIT_IP, country: "RU", city: "Moscow", loc: "55.7558,37.6173", org: "TestNet AS64500", timezone: "Europe/Moscow" });
+        if (u.indexOf("ipify.org") !== -1) return jsonResp({ ip: EXIT_IP });
+        if (u.indexOf("ifconfig.me") !== -1) return jsonResp({ ip_addr: EXIT_IP, country_code: "RU", city: "Moscow", isp: "TestNet", latitude: 55.7558, longitude: 37.6173 });
+        return textResp("ip=" + EXIT_IP + "\nloc=RU\n");
+      };
+      class AbortControllerShim { constructor() { this.signal = { aborted: false }; } abort() { this.signal.aborted = true; } }
+      const c = {
+        console, fetch: fetchStub, browser: env.browser, chrome: env.browser,
+        setTimeout, clearTimeout, setInterval, clearInterval,
+        AbortController: AbortControllerShim,
+        URL, crypto: globalThis.crypto, TextDecoder, TextEncoder
+      };
+      c.globalThis = c; c.self = c;
+      vm.createContext(c);
+      vm.runInContext(fs2.readFileSync(SRC, "utf8"), c, { filename: "background.js" });
+      return c;
+    })();
+    const hooks = ctx.__hooks();
+    const settings = JSON.parse(JSON.stringify(hooks.DEFAULT_SETTINGS));
+    settings.proxy = { scheme: "socks5", host: "127.0.0.1", port: 10808 };
+    settings.tunnel.mode = "proxy";
+    settings.tunnel.failTolerance = 2;
+
+    await hooks.applyAll(settings, "manual-apply");
+    const rt0 = await hooks.getRuntime();
+    ok(rt0.tunnelState === "warmup" || rt0.tunnelState === "cfg",
+      "proxy down => tunnel in warmup (not falsely up)");
+    ok(env.dynamicRules.some((r) => r.id === hooks.DNR_BLOCK_ID),
+      "fail-closed block armed while the proxy is down");
+    ok(env.getWebrtc() === "disable_non_proxied_udp", "WebRTC policy applied (Firefox privacy.network)");
+
+    // Every emitted rule must be Firefox-valid (the shim throws otherwise and
+    // the engine would have caught it, dropping the block).
+    const rules = await env.browser.declarativeNetRequest.getDynamicRules();
+    const allValid = rules.every((r) =>
+      (r.condition?.resourceTypes || []).every((t) => FF_RESOURCE_TYPES.has(t)));
+    ok(allValid, "all dynamic rules use only Firefox ResourceType values");
+    ok(rules.some((r) => r.condition?.excludedRequestDomains?.includes("ir")),
+      "block rule exempts Iranian request domains");
+
+    // The proxy recovers; a successful probe lifts the block automatically.
+    probeUp = true;
+    await hooks.probeCycle();
+    await new Promise((r) => setTimeout(r, 20));
+    ok(!env.dynamicRules.some((r) => r.id === hooks.DNR_BLOCK_ID),
+      "block removed automatically after recovery");
+    const rt = await hooks.getRuntime();
+    ok(rt.tunnelState === "up", "tunnel state = up after recovery");
+    ok(rt.exitCountry === "RU", "exit country derived = RU");
+    ok(rt.systemProxy && typeof rt.systemProxy === "object", "runtime carries the systemProxy snapshot");
+
+    // Disabled hands routing back to the system (kind 'off'), never a hard direct.
+    const offRoute = hooks.buildProxyRoute(settings, { available: true, hasAnyProxy: false }, false, false, "proxy");
+    ok(offRoute.kind === "off", "disabled => route kind 'off' (defer to OS, never force direct)");
+  }
+
+  console.log("\n" + (failures === 0 ? "ALL PASS" : failures + " FAILURE(S)") +
+    " (" + checks + " checks)");
+  process.exit(failures === 0 ? 0 : 1);
+}
+
+main().catch((e) => { console.error("harness error:", e); process.exit(2); });
