@@ -16,3 +16,7 @@ scratch/
 
 # OS
 .DS_Store
+
+# web-ext scratch
+.web-extension-id
+.amo-upload-uuid
