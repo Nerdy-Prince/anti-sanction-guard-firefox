@@ -1903,6 +1903,10 @@ async function lookupCountryForIp(ip, timeoutMs = EXIT_PROBE_TIMEOUT_MS) {
       }))
     },
     {
+      url: "https://api.ip.sb/geoip/" + ipPath,
+      parse: (d) => ({ cc: d.country_code, country: d.country, city: d.city, ip: d.ip, isp: d.isp || d.organization, lat: d.latitude, lng: d.longitude, tz: d.timezone })
+    },
+    {
       url: "https://ipapi.co/" + ipPath + "/json/",
       parse: (d) => ({ cc: d.country_code, country: d.country_name, city: d.city, ip: d.ip, isp: d.org, lat: d.latitude, lng: d.longitude, tz: d.timezone })
     }
@@ -1984,6 +1988,17 @@ function toFiniteOrNull(value) {
 // build's probeDiag (NN cycle 3).
 let probeDiag = { responses: 0, httpErrors: 0, transportErrors: 0 };
 
+// Pseudo country codes providers invent for exits they cannot place:
+// "T1" is Tor, "EU"/"A1"/"A2" is anycast, "XX"/"ZZ" is unknown (ip-api style).
+// Adopting one would teach the profile a country the exit never had, so only
+// a genuine two-letter ISO code counts as an answer. Mirror of the Chrome
+// build (NN cycle 8). Reserved "T1" is letter+digit; the regex also rejects
+// anything that is not exactly two letters.
+function isRealCountryCode(cc) {
+  const s = String(cc || "").toUpperCase();
+  return /^[A-Z]{2}$/.test(s) && s !== "EU" && s !== "A1" && s !== "A2" && s !== "XX" && s !== "ZZ";
+}
+
 async function fetchExitEndpoint(ep, timeoutMs = EXIT_PROBE_TIMEOUT_MS) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -1997,8 +2012,9 @@ async function fetchExitEndpoint(ep, timeoutMs = EXIT_PROBE_TIMEOUT_MS) {
     if (resp && !resp.ok) probeDiag.httpErrors++;
     if (!resp.ok) return null;
     const parsed = ep.parse(await resp.json());
+    const cc = (parsed.cc || "").toUpperCase() || null;
     return {
-      countryCode: (parsed.cc || "").toUpperCase() || null,
+      countryCode: isRealCountryCode(cc) ? cc : null,
       country: parsed.country || parsed.cc || null,
       city: parsed.city || "",
       ip: parsed.ip || "",
@@ -4607,6 +4623,8 @@ function __hooks() {
     levelMatchesSettings,
     protectionPayload,
     tunnelIntent,
+    isRealCountryCode,
+    exitIpFamilyOf: ipFamilyOf,
     recentExit,
     hydrateExitCache
   };

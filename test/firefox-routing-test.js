@@ -982,6 +982,85 @@ async function main() {
     }
   }
 
+  // ---- Part K - bogus country codes rejected (NN cycle 8) ----------
+  // Providers behind Tor exits and anycast report pseudo-codes: "T1" for
+  // Tor, "EU"/"A1"/"A2" for anycast, "XX"/"ZZ" for unknown. Chrome nulls
+  // those in fetchExitEndpoint via isRealCountryCode, so a Tor exit can
+  // never be "proven" as, say, country EU and taught to the profile.
+  // Firefox accepted any two letters verbatim.
+  {
+    const mkCtxK = (responder) => {
+      const env = makeFirefox({ proxyValue: { value: { proxyType: "none" }, levelOfControl: "controllable_by_this_extension" } });
+      const fetchStub = async (url) => responder(String(url));
+      class AbortControllerShim { constructor() { this.signal = { aborted: false }; } abort() { this.signal.aborted = true; } }
+      const c = {
+        console, fetch: fetchStub, browser: env.browser, chrome: env.browser,
+        setTimeout, clearTimeout, setInterval, clearInterval,
+        AbortController: AbortControllerShim,
+        URL, crypto: globalThis.crypto, TextDecoder, TextEncoder
+      };
+      c.globalThis = c; c.self = c;
+      vm.createContext(c);
+      vm.runInContext(fs.readFileSync(SRC, "utf8"), c, { filename: "background.js" });
+      return c.__hooks();
+    };
+    const httpErrK = () => ({ ok: false, status: 429, json: async () => ({}), text: async () => "Too Many Requests" });
+    const allCc = (cc) => async (u) => {
+      if (u.indexOf("ipapi.co") !== -1) return jsonResp({ ip: EXIT_IP, country_code: cc, country: "Nowhere", city: "Somewhere", latitude: 1.5, longitude: 2.5, timezone: "Europe/Moscow", org: "TestNet", isp: "TestNet" });
+      if (u.indexOf("ipwho.is") !== -1) return jsonResp({ success: true, ip: EXIT_IP, country_code: cc, country: "Nowhere", city: "Somewhere", latitude: 1.5, longitude: 2.5, timezone: { id: "Europe/Moscow" }, connection: { isp: "TestNet", asn: 64500 } });
+      if (u.indexOf("api.ip.sb") !== -1) return jsonResp({ ip: EXIT_IP, country_code: cc, country: "Nowhere", city: "Somewhere", latitude: 1.5, longitude: 2.5, timezone: "Europe/Moscow", isp: "TestNet", organization: "Test org" });
+      if (u.indexOf("ipinfo.io") !== -1) return jsonResp({ ip: EXIT_IP, country: cc, city: "Somewhere", loc: "1.5,2.5", org: "TestNet AS64500", timezone: "Europe/Moscow" });
+      if (u.indexOf("ifconfig.me") !== -1) return jsonResp({ ip_addr: EXIT_IP, country_code: cc, city: "Somewhere", isp: "TestNet", latitude: 1.5, longitude: 2.5 });
+      if (u.indexOf("ipify.org") !== -1) return jsonResp({ ip: EXIT_IP });
+      if (u.indexOf("api.country.is") !== -1) return jsonResp({ ip: EXIT_IP, country: cc });
+      return httpErrK();
+    };
+    // (i) Every provider answers the Tor pseudo-code T1: no country may be
+    //     adopted - the probe must come back country-less, exactly like an
+    //     all-429 outage (the provider-outage guard then keeps a proven
+    //     tunnel alive instead of sealing it).
+    {
+      const hooks = mkCtxK(allCc("T1"));
+      const exit = await hooks.probeExitEndpoints();
+      ok(exit === null || !exit.countryCode,
+        "a Tor T1 answer from every provider adopts no country (got " + (exit && exit.countryCode) + ")");
+    }
+    // (ii) The anycast/unknown pseudo-codes are rejected too.
+    for (const cc of ["EU", "A1", "A2", "XX", "ZZ"]) {
+      const hooks = mkCtxK(allCc(cc));
+      const exit = await hooks.probeExitEndpoints();
+      ok(!exit || !exit.countryCode,
+        "pseudo-code " + cc + " is never adopted as a country");
+    }
+    // (iii) Control: a REAL code beside the junk still wins - an anonymised
+    //       respondent must not outvote or poison a genuine answer.
+    {
+      const base = allCc("T1");
+      const hooks = mkCtxK(async (u) => {
+        if (u.indexOf("api.ip.sb") !== -1) return jsonResp({ ip: EXIT_IP, country_code: "RU", country: "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: "Europe/Moscow", isp: "TestNet", organization: "Test org" });
+        return base(u);
+      });
+      const exit = await hooks.probeExitEndpoints();
+      ok(exit && exit.countryCode === "RU",
+        "a real RU answer wins beside Tor junk");
+    }
+    // (iv) The address-only fallback re-lookup (lookupCountryForIp) rejects
+    //      pseudo-codes as well: only ipify answers the initial probe, and
+    //      every re-lookup provider reports EU.
+    {
+      const hooks = mkCtxK(async (u) => {
+        if (u.indexOf("ipify.org") !== -1) return jsonResp({ ip: EXIT_IP });
+        if (u.indexOf("ipwho.is/") !== -1 || u.indexOf("api.ip.sb/geoip/") !== -1 || u.indexOf("ipapi.co/") !== -1) {
+          return jsonResp({ ip: EXIT_IP, country_code: "EU", country: "Europe", city: "Somewhere", latitude: 50.0, longitude: 10.0, timezone: "Europe/Berlin", org: "TestNet", isp: "TestNet", connection: { isp: "TestNet", asn: 64500 }, organization: "Test org" });
+        }
+        return httpErrK();
+      });
+      const exit = await hooks.probeExitEndpoints();
+      ok(exit === null || !exit.countryCode,
+        "the address re-lookup rejects pseudo-code EU too");
+    }
+  }
+
   console.log("\n" + (failures === 0 ? "ALL PASS" : failures + " FAILURE(S)") +
     " (" + checks + " checks)");
   process.exit(failures === 0 ? 0 : 1);
