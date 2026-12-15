@@ -671,6 +671,86 @@ async function main() {
     }
   }
 
+  // ---------------------------------------------------------------
+  // PART G: the last exit must survive a background restart (NN cycle 4).
+  // ---------------------------------------------------------------
+  // Chrome persists its last measured exit in session storage and
+  // re-hydrates it on wake (persistExitCache/hydrateExitCache), so the MV3
+  // eviction every ~30s never wipes the cached-healthy fast path. Firefox
+  // kept lastKnownVPNExit only in memory: after a restart the first
+  // non-fresh applyAll saw an empty cache, re-probed, and - during a blip -
+  // could drop a healthy tunnel back to warm-up under the kill-switch.
+  // Persist on every successful measurement and hydrate before any
+  // cache read, exactly like Chrome.
+  {
+    console.log("G. last exit persists across a background restart (NN cycle 4)");
+    let phase = "measure";
+    const mkCtxG = (envRef) => {
+      const fetchStub = async (url) => {
+        const u = String(url);
+        if (u.indexOf("ipapi.co") !== -1) return jsonResp({ ip: EXIT_IP, country_code: "RU", country: "Russia", country_name: "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: "Europe/Moscow", org: "TestNet", isp: "TestNet" });
+        if (u.indexOf("ipwho.is") !== -1) return jsonResp({ success: true, ip: EXIT_IP, country_code: "RU", country: "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: { id: "Europe/Moscow" }, connection: { isp: "TestNet", asn: 64500 } });
+        if (u.indexOf("ipinfo.io") !== -1) return jsonResp({ ip: EXIT_IP, country: "RU", city: "Moscow", loc: "55.7558,37.6173", org: "TestNet AS64500", timezone: "Europe/Moscow" });
+        if (u.indexOf("ipify.org") !== -1) return jsonResp({ ip: EXIT_IP });
+        if (u.indexOf("ifconfig.me") !== -1) return jsonResp({ ip_addr: EXIT_IP, country_code: "RU", city: "Moscow", isp: "TestNet", latitude: 55.7558, longitude: 37.6173 });
+        return textResp("ip=" + EXIT_IP + "\nloc=RU\n");
+      };
+      class AbortControllerShim { constructor() { this.signal = { aborted: false }; } abort() { this.signal.aborted = true; } }
+      const c = {
+        console, fetch: fetchStub, browser: envRef.browser, chrome: envRef.browser,
+        setTimeout, clearTimeout, setInterval, clearInterval,
+        AbortController: AbortControllerShim,
+        URL, crypto: globalThis.crypto, TextDecoder, TextEncoder
+      };
+      c.globalThis = c; c.self = c;
+      vm.createContext(c);
+      vm.runInContext(fs.readFileSync(SRC, "utf8"), c, { filename: "background.js" });
+      return c.__hooks();
+    };
+    // (i) A successful measurement persists the exit to session storage,
+    //     so a fresh background persona can re-hydrate it.
+    const env1 = makeFirefox({ proxyValue: { value: { proxyType: "none" }, levelOfControl: "controllable_by_this_extension" } });
+    const hooks1 = mkCtxG(env1);
+    const settingsG = JSON.parse(JSON.stringify(hooks1.DEFAULT_SETTINGS));
+    settingsG.tunnel.mode = "system";
+    const exit1 = await hooks1.probeExitEndpoints();
+    ok(exit1 && exit1.countryCode === "RU", "setup: exit measured (RU)");
+    const persisted = env1.sessionStore["asg-last-exit"];
+    ok(persisted && persisted.exit && persisted.exit.countryCode === "RU" && typeof persisted.at === "number",
+      "the measured exit is persisted to session storage");
+    // (ii) A FRESH worker persona (new vm context, same storage) re-hydrates
+    //      the persisted exit instead of starting with an empty cache.
+    //      Hydration happens at the top of applyAllInner/probeCycle (the
+    //      cache consumers), exactly like Chrome - calling
+    //      hooks.hydrateExitCache() here IS the worker wake.
+    const hooks2 = mkCtxG(env1);
+    await hooks2.hydrateExitCache();
+    const recent = hooks2.recentExit(10 * 60 * 1000);
+    ok(recent && recent.countryCode === "RU",
+      "after a restart the exit cache re-hydrates from session storage");
+    // (iii) The restart must not flap the tunnel to warm-up: the exit was
+    //       measured on this same route moments ago (the persisted runtime
+    //       carries exitRouteKey/failCount), so the cached-healthy fast path
+    //       keeps it up without a network round trip.
+    await hooks1.probeCycle();
+    await new Promise((r) => setTimeout(r, 20));
+    const rt1 = await hooks1.getRuntime();
+    ok(rt1.tunnelState === "up", "setup: tunnel proven up on this route via probeCycle");
+    const hooks2b = mkCtxG(env1);
+    await hooks2b.applyAll(settingsG, "init");
+    await new Promise((r) => setTimeout(r, 20));
+    const rtG = await hooks2b.getRuntime();
+    ok(rtG.tunnelState === "up",
+      "after a restart the tunnel stays up off the re-hydrated cache (no warm-up flap)");
+    // (iv) A stale persisted exit (older than the TTL) must NOT be
+    //      re-hydrated as if fresh: recentExit still enforces freshness.
+    env1.sessionStore["asg-last-exit"] = { exit: { ip: EXIT_IP, countryCode: "RU" }, at: Date.now() - 60 * 60 * 1000 };
+    const hooks3 = mkCtxG(env1);
+    await hooks3.hydrateExitCache();
+    ok(hooks3.recentExit(5 * 60 * 1000) === null,
+      "a stale persisted exit is not served as fresh after a restart");
+  }
+
   console.log("\n" + (failures === 0 ? "ALL PASS" : failures + " FAILURE(S)") +
     " (" + checks + " checks)");
   process.exit(failures === 0 ? 0 : 1);

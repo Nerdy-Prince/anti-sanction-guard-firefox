@@ -1517,6 +1517,34 @@ const VPN_FRESH_TRIGGERS = new Set([
 // Last measured exit and when it was measured, for instant re-application.
 let lastKnownVPNExit = null;
 let lastKnownVPNExitAt = 0;
+// The exit above must survive a background restart: without this, every
+// restart wiped the cache and the first non-fresh applyAll re-probed -
+// and during a blip could drop a healthy tunnel back to warm-up under
+// the kill-switch. Persist the last exit in SESSION storage (in-memory,
+// cleared on browser close - a new browser session should re-measure)
+// and re-hydrate it before any cache read. Mirror of the Chrome build's
+// persistExitCache/hydrateExitCache (NN cycle 4).
+let exitCacheHydrated = false;
+async function hydrateExitCache() {
+  if (exitCacheHydrated) return;
+  exitCacheHydrated = true;
+  try {
+    const d = await browser.storage.session.get("asg-last-exit");
+    const a = d && d["asg-last-exit"];
+    if (a && a.exit && typeof a.at === "number" && !lastKnownVPNExit) {
+      lastKnownVPNExit = a.exit;
+      lastKnownVPNExitAt = a.at;
+    }
+  } catch (e) {}
+}
+function persistExitCache() {
+  try {
+    const p = browser.storage.session.set({
+      "asg-last-exit": { exit: lastKnownVPNExit, at: lastKnownVPNExitAt }
+    });
+    if (p && typeof p.catch === "function") p.catch(() => {});
+  } catch (e) {}
+}
 
 // Human-readable label for a proxy-config classification, used by the UI and
 // the checks list so the popup can say HOW a route was recognised.
@@ -2022,6 +2050,7 @@ async function probeExitEndpoints(timeoutMs = EXIT_PROBE_TIMEOUT_MS) {
   if (best && best.countryCode) {
     lastKnownVPNExit = best;
     lastKnownVPNExitAt = Date.now();
+    persistExitCache();
   }
   return best;
 }
@@ -2598,6 +2627,7 @@ async function applyAllInner(settings, trigger = "init", probeMeasuredExit = nul
   // Make sure the PAC/proxy-mode shadow has been hydrated from session storage
   // before the first proxy decision of this worker wake (see appliedStateReady).
   try { await appliedStateReady; } catch (e) {}
+  try { await hydrateExitCache(); } catch (e) {}
   // If settings not passed (test harness), fetch from storage
   if (!settings) {
     settings = await getSettings();
@@ -3167,6 +3197,7 @@ async function broadcastSpoofConfig(profile, settings, measuredExit) {
 async function probeCycle() {
   const settings = await getSettings();
   if (!settings.enabled || settings.tunnel?.enabled === false) return;
+  try { await hydrateExitCache(); } catch (e) {}
 
   const rt = await getRuntime();
   const proxy = settings.proxy || {};
@@ -4525,7 +4556,9 @@ function __hooks() {
     hostOverrideFor,
     levelMatchesSettings,
     protectionPayload,
-    tunnelIntent
+    tunnelIntent,
+    recentExit,
+    hydrateExitCache
   };
 }
 
