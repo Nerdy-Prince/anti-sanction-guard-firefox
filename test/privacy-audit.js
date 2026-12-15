@@ -29,6 +29,12 @@ const ALLOWED_URLS = [
   "https://ipinfo.io/",
   "https://api.ipify.org",
   "https://ifconfig.me/",
+  // Reliable public geo/address echo endpoints (no telemetry, no keys): ip.sb
+  // answers a plain geo record and country.is an address->country record. They
+  // do not rate-limit or 403 the way ipinfo/ipapi do from datacenter/Tor exits,
+  // so they are part of the probe set (mirror of the Chrome build - NN cycle 6).
+  "https://api.ip.sb/",
+  "https://api.country.is/",
   // Exit-node quality checks: public registry (RDAP) + org lookup, on demand.
   "https://rdap.org/",
   "https://rdap.arin.net/",

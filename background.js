@@ -1657,6 +1657,15 @@ const EXIT_ENDPOINTS = [
     }))
   },
   {
+    // api.ip.sb answers a plain JSON geo record with country_code AND the
+    // exit's own IANA timezone + coordinates, and does not rate-limit or
+    // 403 the way ipinfo/ipapi do from datacenter/Tor exits. It is the most
+    // reliable of the set, so it sits high in the priority order. (Mirror of
+    // the Chrome build's endpoint list - NN cycle 6.)
+    url: "https://api.ip.sb/geoip",
+    parse: (d) => ({ cc: d.country_code, country: d.country, city: d.city, ip: d.ip, isp: d.isp || d.organization, lat: d.latitude, lng: d.longitude, tz: d.timezone })
+  },
+  {
     url: "https://ipinfo.io/json",
     parse: (d) => {
       const loc = String(d.loc || "").split(",");
@@ -1667,7 +1676,9 @@ const EXIT_ENDPOINTS = [
     url: "https://ifconfig.me/all.json",
     parse: (d) => ({ cc: d.country_code, country: d.country, city: d.city, ip: d.ip_addr, isp: d.isp, lat: d.latitude, lng: d.longitude, tz: d.timezone })
   },
-  { url: "https://api.ipify.org?format=json", parse: (d) => ({ ip: d.ip }) }
+  // Address-only last resort: the country is resolved for the returned address.
+  { url: "https://api.ipify.org?format=json", parse: (d) => ({ ip: d.ip }) },
+  { url: "https://api.country.is/", parse: (d) => ({ cc: d.country, ip: d.ip, country: d.country }) }
 ];
 
 // ================================================================

@@ -856,6 +856,73 @@ async function main() {
     }
   }
 
+  // ---------------------------------------------------------------
+  // PART I: the full provider set must be present (NN cycle 6).
+  // ---------------------------------------------------------------
+  // Chrome probes seven endpoints; Firefox only five. Missing are
+  // api.ip.sb/geoip (the most reliable of the set - it does not rate-limit
+  // or 403 the way ipinfo/ipapi do from datacenter/Tor exits, so Chrome
+  // ranks it third) and api.country.is (address+country last resort).
+  // When the classic providers are all throttled, Firefox had nobody left
+  // to ask and reported a healthy tunnel as down/outage. Mirror Chrome's
+  // endpoint list and order exactly.
+  {
+    console.log("I. full provider set present (api.ip.sb + api.country.is) (NN cycle 6)");
+    const mkCtxI = (responder) => {
+      const env = makeFirefox({ proxyValue: { value: { proxyType: "none" }, levelOfControl: "controllable_by_this_extension" } });
+      const fetchStub = async (url) => responder(String(url));
+      class AbortControllerShim { constructor() { this.signal = { aborted: false }; } abort() { this.signal.aborted = true; } }
+      const c = {
+        console, fetch: fetchStub, browser: env.browser, chrome: env.browser,
+        setTimeout, clearTimeout, setInterval, clearInterval,
+        AbortController: AbortControllerShim,
+        URL, crypto: globalThis.crypto, TextDecoder, TextEncoder
+      };
+      c.globalThis = c; c.self = c;
+      vm.createContext(c);
+      vm.runInContext(fs.readFileSync(SRC, "utf8"), c, { filename: "background.js" });
+      return c.__hooks();
+    };
+    const httpErr = () => ({ ok: false, status: 429, json: async () => ({}), text: async () => "Too Many Requests" });
+    // (i) The classic four are throttled; api.ip.sb alone carries the
+    //     verdict.
+    {
+      const hooks = mkCtxI(async (u) => {
+        if (u.indexOf("api.ip.sb") !== -1) return jsonResp({ ip: EXIT_IP, country_code: "RU", country: "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: "Europe/Moscow", isp: "TestNet" });
+        if (u.indexOf("ipify.org") !== -1) return jsonResp({ ip: EXIT_IP });
+        return httpErr();
+      });
+      const exit = await hooks.probeExitEndpoints();
+      ok(exit && exit.countryCode === "RU",
+        "api.ip.sb carries the verdict when the classic providers are throttled");
+    }
+    // (ii) Only the address-only endpoint and api.country.is answer: the
+    //      country must still resolve (last-resort path).
+    {
+      const hooks = mkCtxI(async (u) => {
+        if (u.indexOf("api.country.is") !== -1) return jsonResp({ ip: EXIT_IP, country: "RU" });
+        if (u.indexOf("ipify.org") !== -1) return jsonResp({ ip: EXIT_IP });
+        return httpErr();
+      });
+      const exit = await hooks.probeExitEndpoints();
+      ok(exit && exit.countryCode === "RU",
+        "api.country.is resolves the country as a last resort");
+    }
+    // (iii) api.country.is answering IRANIAN must count toward the leak
+    //       consensus (it is a respondent like any other).
+    {
+      const hooks = mkCtxI(async (u) => {
+        if (u.indexOf("api.country.is") !== -1) return jsonResp({ ip: REAL_IP, country: "IR" });
+        if (u.indexOf("ifconfig.me") !== -1) return jsonResp({ ip_addr: REAL_IP, country_code: "IR", city: "Tehran", isp: "Iran ISP", latitude: 35.6892, longitude: 51.3890 });
+        if (u.indexOf("ipify.org") !== -1) return jsonResp({ ip: REAL_IP });
+        return httpErr();
+      });
+      const exit = await hooks.probeExitEndpoints();
+      ok(exit && exit.leak === true && exit.countryCode === "IR",
+        "an Iranian answer from the last-resort provider counts toward the leak");
+    }
+  }
+
   console.log("\n" + (failures === 0 ? "ALL PASS" : failures + " FAILURE(S)") +
     " (" + checks + " checks)");
   process.exit(failures === 0 ? 0 : 1);
