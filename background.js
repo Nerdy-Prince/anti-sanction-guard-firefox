@@ -939,6 +939,16 @@ let proxyRoute = {
 // `vpnAdapterActive` mirrors the Chrome build's flag: a live system tunnel
 // already carries every connection, so layering our own proxy on top would
 // double-hop and defeat the exit the profile is built for.
+//
+// NN cycle 2 (intent parity with the Chrome build): in system mode the
+// extension's own proxy is only ever a FALLBACK for when no live system
+// route exists. While an OS route is positively configured, or a system
+// tunnel is known active, the extension proxy must not be routed through
+// at all - otherwise a shape-valid but dead default proxy (127.0.0.1:10808,
+// listening on nothing) turns `kind:"proxy"` and every request errors
+// through it while the OS tunnel would have carried it. Chrome decides this
+// with proxyIsRoute()/desiredRouteKind(); here the defer is read directly
+// from the live systemInfo snapshot plus the latched adapter flag.
 function buildProxyRoute(settings, systemInfo, vpnAdapterActive, enabled, tunnelMode) {
   const proxy = (settings && settings.proxy) || {};
   const usable = proxyConfigValid(proxy);
@@ -2058,6 +2068,37 @@ function proxyConfigValid(p) {
   return p && PROXY_SCHEMES.includes(p.scheme) && validHost(p.host) && validPort(p.port);
 }
 
+// Should the kill-switch be allowed to seal the browser? (Mirror of the
+// Chrome build's tunnelIntent() - NN cycle 2.)
+//
+// Sealing is only ever justified when the user MEANS to be tunnelled but
+// the route is not carrying traffic:
+//   - proxy mode: a usable proxy is configured (the user asked for it, so a
+//     dead one must seal fail-closed);
+//   - system mode: a system tunnel has been SEEN this session
+//     (rt.vpnDetected / rt.vpnAdapterActive are latched in applyAllInner).
+//
+// The shipped default proxy (127.0.0.1:10808) is shape-valid for EVERY user
+// but listens on nothing, so `proxyConfigValid()` alone must never count as
+// a route: treating it as one sealed browsers that had no VPN at all - the
+// "sites all error" trap. This replaces the old `hasRoute =
+// rt.vpnAdapterActive || proxyConfigValid(proxy)` formula so the Firefox
+// build cannot drift from the Chrome guarantee again. The live OS-proxy
+// answer is deliberately NOT consulted here (same as Chrome): intent is a
+// session-latched fact, and a positively-configured system proxy is
+// established as tunnel evidence during applyAll, so the seal decision in
+// the probe cycle stays a pure function of settings + latched runtime.
+function tunnelIntent(settings, rt) {
+  const mode = (settings && settings.tunnel && settings.tunnel.mode) || "system";
+  // Proxy mode with a usable configured proxy: intent by configuration.
+  // (Mirror of Chrome's proxyIsRoute() check.)
+  if (mode === "proxy" && proxyConfigValid(settings && settings.proxy)) return true;
+  // Otherwise intent comes from a system tunnel SEEN this session. The
+  // fall-through matters: proxy mode with an unusable proxy but a latched
+  // system tunnel still counts as intended, exactly as in Chrome.
+  return !!(rt && (rt.vpnDetected === true || rt.vpnAdapterActive === true));
+}
+
 // Local proxy auto-detect. MV3 exposes no raw socket API, so the only signal a
 // service worker can gather is "did an HTTP request to 127.0.0.1:PORT get a
 // response". That finds HTTP/mixed inbounds (Clash mixed port, v2rayN's HTTP
@@ -2740,7 +2781,7 @@ async function applyAllInner(settings, trigger = "init", probeMeasuredExit = nul
   // It is still written BEFORE the proxy/probes, preserving the fail-closed
   // ordering. A PAC failure path below re-arms explicitly if it flips us to
   // "cfg" (see the !proxyApplied guard).
-  const hasProxyOrVPN = vpnAdapterActive || vpnDetected || proxyConfigValid(proxy);
+  const hasProxyOrVPN = tunnelIntent(settings, rt) || vpnAdapterActive;
   const blockDesired = killSwitch && enabled && hasProxyOrVPN &&
     (tunnelState === "warmup" || tunnelState === "down" || tunnelState === "cfg");
   await setBlock(blockDesired, settings.bypass, compatSitesFor(settings.spoof));
@@ -3123,9 +3164,11 @@ async function probeCycle() {
   // before the tunnel is declared "down" and the user is notified. The options
   // page labels the field with exactly that meaning so it cannot mislead.
   // A kill-switch with no route to protect would only cut the user's internet.
-  // Arm the block when a proxy or a live system tunnel is actually carrying the
-  // traffic; with neither, there is nothing to seal (and nothing to leak).
-  const hasRoute = rt.vpnAdapterActive || proxyConfigValid(proxy);
+  // Arm the block when the user MEANS to be tunnelled but the route is not
+  // carrying traffic (tunnelIntent - see its definition). The bare,
+  // shape-valid default proxy alone is NOT intent: it would seal browsers
+  // that have no VPN at all.
+  const hasRoute = tunnelIntent(settings, rt);
   // Was the tunnel PROVEN up before this cycle? With mandatory:true a dead
   // proxy fails closed by itself (requests error, they never fall back to
   // DIRECT), so arming the DNR block on the first transient probe miss adds no
@@ -3234,16 +3277,21 @@ async function probeCycle() {
         rt.lastProbeError = "not-tunneled";
         rt.realIpLeak = true;
         rt.realIp = exitInfo.ip || rt.realIp;
-        // Clear BEFORE the seal check below so hasRoute (computed from the
-        // latched evidence) cannot keep treating the dead route as intended.
+        // Clear the latched system-tunnel evidence NOW, before anything
+        // persists this runtime, so the popup stops claiming a protected
+        // tunnel over a route that delivers the real address.
         rt.vpnAdapterActive = false;
         rt.vpnDetected = false;
         rt.vpnMethod = null;
         rt.vpnExitCountry = null;
-        // Recompute intent after the clear: a now-local route must not seal
-        // on this cycle either - the block is armed below via killSwitch &&
-        // hasRoute, where hasRoute must reflect the cleared evidence.
-        const hasRouteAfterClear = rt.vpnAdapterActive || proxyConfigValid(proxy);
+        // Seal with the intent captured at CYCLE START (hasRoute below),
+        // exactly like the Chrome build: the user meant to be tunnelled
+        // and a tunnel was proven this session, so the first Iranian exit
+        // is a confirmed leak and seals immediately. Recomputing intent
+        // AFTER the clear would un-seal precisely when the leak is
+        // confirmed; and in the no-tunnel case hasRoute is already false,
+        // so a bare default proxy never seals (see Part E).
+        const hasRouteAfterClear = hasRoute;
         if (rt.failCount >= failTolerance && killSwitch && hasRouteAfterClear) {
           rt.tunnelState = "down";
         } else {
@@ -4414,7 +4462,8 @@ function __hooks() {
     applyProtectionPreset,
     hostOverrideFor,
     levelMatchesSettings,
-    protectionPayload
+    protectionPayload,
+    tunnelIntent
   };
 }
 

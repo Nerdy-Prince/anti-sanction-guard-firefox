@@ -30,11 +30,22 @@ for the complete port rationale.
 ## Fail-closed kill-switch
 
 A `declarativeNetRequest` block rule (with a higher-priority allow rule for
-the recovery probes) seals the browser whenever a route is configured and
+the recovery probes) seals the browser whenever the user intends a tunnel (a configured
+proxy mode, or a system tunnel seen this session) and
 the tunnel is not proven up. It lifts automatically on the first successful
 probe. The rule set is pinned to Firefox's DNR schema (resource-type enum
 and canonical domains), because Firefox rejects a whole rule on one invalid
 field.
+
+## Protection levels (1–10)
+
+A ten-step preset dial, identical to the Chrome build (`protectionPreset` /
+`applyProtectionPreset` in `background.js`). The shipped default is level **5**
+(balanced, site-safe). Level **8** is the recommended safest-coherent state:
+every layer on, the compat DIRECT hole closed, zero-leak kill-switch forced,
+WebRTC masked and non-proxied UDP blocked — while geolocation still rides the
+proxy and strictMode stays off, so nothing breaks on strict sites. Level **10**
+is the paranoid maximum.
 
 ## Fingerprint alignment
 

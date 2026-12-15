@@ -882,7 +882,11 @@ async function main() {
   }
 
   console.log("\n" + (checks - failures) + "/" + checks + " checks passed");
-  if (failures) process.exit(1);
+  // spoof.js arms a 120 s last-resort bootstrap-slot sweep by design; that
+  // timer is correct in a real document but would keep this Node process
+  // alive long after every check has run. Exit explicitly (same reason
+  // spoof-load-test.js exits after its load check).
+  process.exit(failures ? 1 : 0);
 }
 main().catch((e) => { console.error("HARNESS ERROR:", e); process.exit(1); });
 

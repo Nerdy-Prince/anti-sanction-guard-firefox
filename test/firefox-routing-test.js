@@ -453,6 +453,89 @@ async function main() {
       "the kill-switch seals again when the OS route leaks the real address");
   }
 
+  // ---------------------------------------------------------------
+  // PART E: bare-default-proxy system mode must NOT seal (NN cycle 2).
+  // ---------------------------------------------------------------
+  // A system-mode user with NO VPN and NO deliberately configured proxy must
+  // never be trap-sealed: the shipped default proxy (127.0.0.1:10808) is
+  // shape-valid for everyone but listens on nothing, so counting it as a
+  // route sealed browsers that had no tunnel at all ("sites all error" trap,
+  // fixed in Chrome by tunnelIntent()). The Firefox mirror now applies the
+  // same intent rule, and must keep the deliberate-proxy path sealing.
+  {
+    console.log("E. bare default proxy does not seal; deliberate proxy does (NN cycle 2)");
+    const mkCtx = (fetchStub) => {
+      const env = makeFirefox({ proxyValue: { value: { proxyType: "none" }, levelOfControl: "controllable_by_this_extension" } });
+      class AbortControllerShim { constructor() { this.signal = { aborted: false }; } abort() { this.signal.aborted = true; } }
+      const c = {
+        console, fetch: fetchStub, browser: env.browser, chrome: env.browser,
+        setTimeout, clearTimeout, setInterval, clearInterval,
+        AbortController: AbortControllerShim,
+        URL, crypto: globalThis.crypto, TextDecoder, TextEncoder
+      };
+      c.globalThis = c; c.self = c;
+      vm.createContext(c);
+      vm.runInContext(fs.readFileSync(SRC, "utf8"), c, { filename: "background.js" });
+      return { env, hooks: c.__hooks() };
+    };
+    const respFor = (ip, cc) => async (url) => {
+      const u = String(url);
+      if (u.indexOf("ipapi.co") !== -1) return jsonResp({ ip, country_code: cc, country: cc === "IR" ? "Iran" : "Russia" });
+      if (u.indexOf("ipwho.is") !== -1) return jsonResp({ success: true, ip, country_code: cc });
+      if (u.indexOf("ipinfo.io") !== -1) return jsonResp({ ip, country: cc });
+      if (u.indexOf("ipify.org") !== -1) return jsonResp({ ip });
+      if (u.indexOf("ifconfig.me") !== -1) return jsonResp({ ip_addr: ip, country_code: cc });
+      return textResp("ip=" + ip + "\nloc=" + cc + "\n");
+    };
+    // (i) No VPN, no deliberate proxy: the shape-valid DEFAULT must not seal.
+    //     fetch always answers Iranian (nothing tunnelled, nothing listening).
+    {
+      const { env, hooks } = mkCtx(respFor(REAL_IP, "IR"));
+      const settings = JSON.parse(JSON.stringify(hooks.DEFAULT_SETTINGS)); // bare default proxy, system mode
+      await hooks.applyAll(settings, "manual-apply");
+      await new Promise((r) => setTimeout(r, 20));
+      ok(!env.dynamicRules.some((r) => r.id === hooks.DNR_BLOCK_ID),
+        "system mode + bare default proxy + no tunnel => NOT sealed (no sites-all-error trap)");
+      await hooks.probeCycle();
+      await new Promise((r) => setTimeout(r, 20));
+      const rtP = await hooks.getRuntime();
+      ok(!env.dynamicRules.some((r) => r.id === hooks.DNR_BLOCK_ID),
+        "probeCycle does not seal either when there is no tunnel intent");
+      ok(rtP.tunnelState !== "down" && rtP.tunnelState !== "up",
+        "state stays warmup/cfg while unproven (no fake up)");
+    }
+    // (ii) Deliberate proxy mode with the same default proxy: intent EXISTS,
+    //      so a failing probe must still seal fail-closed.
+    {
+      const { env, hooks } = mkCtx(respFor(REAL_IP, "IR"));
+      const settings = JSON.parse(JSON.stringify(hooks.DEFAULT_SETTINGS));
+      settings.tunnel.mode = "proxy";
+      await hooks.applyAll(settings, "manual-apply");
+      await new Promise((r) => setTimeout(r, 20));
+      ok(env.dynamicRules.some((r) => r.id === hooks.DNR_BLOCK_ID),
+        "proxy mode + configured proxy => sealed while unproven (intent seals)");
+    }
+    // (iii) A live system tunnel that then DIES with NO deliberate proxy:
+    //       intent existed this cycle (latched evidence at cycle start),
+    //       so the death cycle seals even though the proxy is bare.
+    {
+      let tunneled = true;
+      const stub = async (url) => respFor(tunneled ? EXIT_IP : REAL_IP, tunneled ? "RU" : "IR")(url);
+      const { env, hooks } = mkCtx(stub);
+      const settings = JSON.parse(JSON.stringify(hooks.DEFAULT_SETTINGS)); // bare default proxy, system mode
+      await hooks.applyAll(settings, "manual-apply");
+      await new Promise((r) => setTimeout(r, 20));
+      const rt1 = await hooks.getRuntime();
+      ok(rt1.vpnDetected === true && rt1.tunnelState === "up",
+        "live system tunnel detected even with a bare default proxy");
+      tunneled = false;
+      await hooks.probeCycle();
+      await new Promise((r) => setTimeout(r, 20));
+      ok(env.dynamicRules.some((r) => r.id === hooks.DNR_BLOCK_ID),
+        "dead system tunnel seals on the first Iranian exit (intent at cycle start)");
+    }
+  }
+
   console.log("\n" + (failures === 0 ? "ALL PASS" : failures + " FAILURE(S)") +
     " (" + checks + " checks)");
   process.exit(failures === 0 ? 0 : 1);
