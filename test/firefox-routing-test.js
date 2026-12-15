@@ -536,6 +536,141 @@ async function main() {
     }
   }
 
+  // ---------------------------------------------------------------
+  // PART F: a provider outage must NOT seal a healthy tunnel (NN cycle 3).
+  // ---------------------------------------------------------------
+  // When every exit endpoint ANSWERS (HTTP 429/5xx) but none returns a
+  // usable country, the route demonstrably carried the request to a foreign
+  // server: the tunnel is alive and the providers are down. Chrome already
+  // treats this as a no-op (probeDiag/providerOutage in probeCycle); Firefox
+  // did not, so two 429 cycles drove failCount to tolerance and sealed a
+  // healthy tunnel, and the adapter branch also clobbered a proven
+  // vpnMethod ("exit-ip") with "interface-unverified" on a mere outage.
+  // A true transport failure (no endpoint answers at all) must still seal.
+  {
+    console.log("F. provider outage does not seal; transport failure does (NN cycle 3)");
+    const mkCtxF = (getMode) => {
+      const env = makeFirefox({ proxyValue: { value: { proxyType: "none" }, levelOfControl: "controllable_by_this_extension" } });
+      const fetchStub = async (url) => {
+        const mode = getMode();
+        if (mode === "throw") throw new Error("net::ERR_CONNECTION_CLOSED");
+        if (mode === "http429") return { ok: false, status: 429, json: async () => ({}), text: async () => "Too Many Requests" };
+        const u = String(url);
+        if (u.indexOf("ipapi.co") !== -1) return jsonResp({ ip: EXIT_IP, country_code: "RU", country: "Russia", country_name: "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: "Europe/Moscow", org: "TestNet", isp: "TestNet" });
+        if (u.indexOf("ipwho.is") !== -1) return jsonResp({ success: true, ip: EXIT_IP, country_code: "RU", country: "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: { id: "Europe/Moscow" }, connection: { isp: "TestNet", asn: 64500 } });
+        if (u.indexOf("ipinfo.io") !== -1) return jsonResp({ ip: EXIT_IP, country: "RU", city: "Moscow", loc: "55.7558,37.6173", org: "TestNet AS64500", timezone: "Europe/Moscow" });
+        if (u.indexOf("ipify.org") !== -1) return jsonResp({ ip: EXIT_IP });
+        if (u.indexOf("ifconfig.me") !== -1) return jsonResp({ ip_addr: EXIT_IP, country_code: "RU", city: "Moscow", isp: "TestNet", latitude: 55.7558, longitude: 37.6173 });
+        return textResp("ip=" + EXIT_IP + "\nloc=RU\n");
+      };
+      class AbortControllerShim { constructor() { this.signal = { aborted: false }; } abort() { this.signal.aborted = true; } }
+      const c = {
+        console, fetch: fetchStub, browser: env.browser, chrome: env.browser,
+        setTimeout, clearTimeout, setInterval, clearInterval,
+        AbortController: AbortControllerShim,
+        URL, crypto: globalThis.crypto, TextDecoder, TextEncoder
+      };
+      c.globalThis = c; c.self = c;
+      vm.createContext(c);
+      vm.runInContext(fs.readFileSync(SRC, "utf8"), c, { filename: "background.js" });
+      return { env, hooks: c.__hooks() };
+    };
+    const proveSystemTunnel = async (hooks, settings) => {
+      await hooks.applyAll(settings, "manual-apply");
+      await new Promise((r) => setTimeout(r, 20));
+      return hooks.getRuntime();
+    };
+    // (i) Proven SYSTEM tunnel + provider outage: no seal, no failCount
+    //     advance, latched tunnel evidence preserved.
+    {
+      let mode = "ok";
+      const { env, hooks } = mkCtxF(() => mode);
+      const settings = JSON.parse(JSON.stringify(hooks.DEFAULT_SETTINGS));
+      settings.tunnel.mode = "system";
+      settings.tunnel.failTolerance = 2;
+      const rt1 = await proveSystemTunnel(hooks, settings);
+      ok(rt1.tunnelState === "up" && rt1.vpnDetected === true, "setup: system tunnel proven up");
+      const method1 = rt1.vpnMethod;
+      const exitCountry1 = rt1.vpnExitCountry;
+      ok(!!method1, "setup: tunnel method latched (" + method1 + ")");
+      mode = "http429";
+      await hooks.probeCycle();
+      await hooks.probeCycle();
+      await new Promise((r) => setTimeout(r, 20));
+      const rt2 = await hooks.getRuntime();
+      ok(!env.dynamicRules.some((r) => r.id === hooks.DNR_BLOCK_ID),
+        "provider outage (HTTP 429 everywhere) does NOT seal a proven tunnel");
+      ok(rt2.tunnelState === "up", "state stays up through a provider outage");
+      ok((rt2.failCount || 0) === 0, "provider outage does not advance failCount");
+      ok(rt2.lastProbeError === "provider-outage", "outage recorded as provider-outage, not down");
+      ok(rt2.vpnMethod === method1, "outage preserves the latched vpnMethod (no interface-unverified clobber)");
+      ok(rt2.vpnDetected === true && rt2.vpnExitCountry === exitCountry1,
+        "outage preserves the tunnel evidence");
+    }
+    // (ii) Same proven tunnel, true transport failure: MUST still seal.
+    {
+      let mode = "ok";
+      const { env, hooks } = mkCtxF(() => mode);
+      const settings = JSON.parse(JSON.stringify(hooks.DEFAULT_SETTINGS));
+      settings.tunnel.mode = "system";
+      settings.tunnel.failTolerance = 2;
+      await proveSystemTunnel(hooks, settings);
+      mode = "throw";
+      await hooks.probeCycle();
+      await hooks.probeCycle();
+      await new Promise((r) => setTimeout(r, 20));
+      const rt2 = await hooks.getRuntime();
+      ok(env.dynamicRules.some((r) => r.id === hooks.DNR_BLOCK_ID),
+        "transport failure (no endpoint answers) still seals fail-closed");
+      ok(rt2.tunnelState === "down", "tunnel declared down after repeated transport failure");
+    }
+    // (iii) Proven PROXY-mode tunnel + provider outage: no seal either.
+    {
+      let mode = "ok";
+      const { env, hooks } = mkCtxF(() => mode);
+      const settings = JSON.parse(JSON.stringify(hooks.DEFAULT_SETTINGS));
+      settings.proxy = { scheme: "socks5", host: "127.0.0.1", port: 10808 };
+      settings.tunnel.mode = "proxy";
+      settings.tunnel.failTolerance = 2;
+      const rt1 = await proveSystemTunnel(hooks, settings);
+      ok(rt1.tunnelState === "up", "setup: proxy tunnel proven up");
+      mode = "http429";
+      await hooks.probeCycle();
+      await hooks.probeCycle();
+      await new Promise((r) => setTimeout(r, 20));
+      const rt2 = await hooks.getRuntime();
+      ok(!env.dynamicRules.some((r) => r.id === hooks.DNR_BLOCK_ID),
+        "provider outage does NOT seal a proven proxy tunnel");
+      ok(rt2.tunnelState === "up" && (rt2.failCount || 0) === 0,
+        "proxy tunnel stays up with failCount untouched during outage");
+    }
+    // (iv) One transport miss (failCount 1, adapter claim dropped), THEN a
+    //      provider outage: the outage must not be the second strike that
+    //      seals. Exercises the system-fallback probe + tail guard.
+    {
+      let mode = "ok";
+      const { env, hooks } = mkCtxF(() => mode);
+      const settings = JSON.parse(JSON.stringify(hooks.DEFAULT_SETTINGS));
+      settings.tunnel.mode = "system";
+      settings.tunnel.failTolerance = 2;
+      await proveSystemTunnel(hooks, settings);
+      mode = "throw";
+      await hooks.probeCycle();
+      await new Promise((r) => setTimeout(r, 20));
+      const rtMid = await hooks.getRuntime();
+      ok((rtMid.failCount || 0) === 1 && rtMid.tunnelState !== "down",
+        "setup: one transport miss counted, tunnel not yet down");
+      mode = "http429";
+      await hooks.probeCycle();
+      await new Promise((r) => setTimeout(r, 20));
+      const rt2 = await hooks.getRuntime();
+      ok(!env.dynamicRules.some((r) => r.id === hooks.DNR_BLOCK_ID),
+        "a provider outage is not the second strike: still not sealed");
+      ok((rt2.failCount || 0) === 1, "outage leaves the earlier failCount untouched");
+      ok(rt2.lastProbeError === "provider-outage", "fallback outage recorded as provider-outage");
+    }
+  }
+
   console.log("\n" + (failures === 0 ? "ALL PASS" : failures + " FAILURE(S)") +
     " (" + checks + " checks)");
   process.exit(failures === 0 ? 0 : 1);

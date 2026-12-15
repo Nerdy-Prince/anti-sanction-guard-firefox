@@ -1717,6 +1717,10 @@ async function rdapGet(base, ip, timeoutMs) {
     if (!resp.ok) return null;
     return await resp.json();
   } catch (e) {
+    // fetch() rejects only for a transport-level failure (DNS, TLS,
+    // connection refused, or the shared deadline). The caller consults
+    // probeDiag.responses before calling a blank cycle a down tunnel.
+    probeDiag.transportErrors++;
     return null;
   } finally {
     clearTimeout(timer);
@@ -1922,11 +1926,24 @@ function toFiniteOrNull(value) {
   return Number.isFinite(n) ? n : null;
 }
 
+// Per-probe-cycle diagnostics. Reset by probeExitEndpoints; every endpoint
+// fetch increments it. Used to tell a provider outage (some endpoint
+// answered - the route is alive - but none yielded a country) from a
+// genuinely dead route (no endpoint answered at all). Mirror of the Chrome
+// build's probeDiag (NN cycle 3).
+let probeDiag = { responses: 0, httpErrors: 0, transportErrors: 0 };
+
 async function fetchExitEndpoint(ep, timeoutMs = EXIT_PROBE_TIMEOUT_MS) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const resp = await fetch(ep.url, { signal: controller.signal, cache: "no-store", credentials: "omit" });
+    // ANY HTTP response (ok or not) proves the route carried the request to a
+    // foreign server: a 429/5xx from ipapi.co is evidence the tunnel is
+    // ALIVE, not dead. Recorded so a provider-side outage cannot be mistaken
+    // for a tunnel failure (see probeCycle).
+    probeDiag.responses++;
+    if (resp && !resp.ok) probeDiag.httpErrors++;
     if (!resp.ok) return null;
     const parsed = ep.parse(await resp.json());
     return {
@@ -1941,6 +1958,10 @@ async function fetchExitEndpoint(ep, timeoutMs = EXIT_PROBE_TIMEOUT_MS) {
       source: ep.url
     };
   } catch (e) {
+    // fetch() rejects only for a transport-level failure (DNS, TLS,
+    // connection refused, or the shared deadline). The caller consults
+    // probeDiag.responses before calling a blank cycle a down tunnel.
+    probeDiag.transportErrors++;
     return null;
   } finally {
     clearTimeout(timer);
@@ -1952,6 +1973,7 @@ async function fetchExitEndpoint(ep, timeoutMs = EXIT_PROBE_TIMEOUT_MS) {
 // endpoint sees the real address, nothing is being tunnelled and we must not
 // teach the profile a foreign country.
 async function probeExitEndpoints(timeoutMs = EXIT_PROBE_TIMEOUT_MS) {
+  probeDiag = { responses: 0, httpErrors: 0, transportErrors: 0 };
   const results = (await Promise.all(EXIT_ENDPOINTS.map((ep) => fetchExitEndpoint(ep, timeoutMs)))).filter(Boolean);
   const withCountry = results.filter((r) => r.countryCode);
   const iran = withCountry.filter((r) => r.countryCode === "IR");
@@ -3169,6 +3191,22 @@ async function probeCycle() {
   // shape-valid default proxy alone is NOT intent: it would seal browsers
   // that have no VPN at all.
   const hasRoute = tunnelIntent(settings, rt);
+  // A provider-side outage is NOT tunnel evidence. An HTTP response (even a
+  // 429/5xx) from an exit endpoint proves the route carried the request to a
+  // foreign server: the tunnel is ALIVE and the providers are down. Counting
+  // that as a failure sealed healthy tunnels after `failTolerance` cycles.
+  // Such a cycle is a no-op: keep the last-good state (including the latched
+  // tunnel evidence above), record only the outage, reschedule. Mirror of
+  // the Chrome build's recordFailure providerOutage path (NN cycle 3).
+  // The caller passes `hadResponse` captured immediately after its probe,
+  // because the system branch probes twice per cycle (adapter, then
+  // fallback) and the LAST one is the route evidence for this cycle.
+  const noteProviderOutage = async () => {
+    rt.lastProbeError = "provider-outage";
+    rt.providerOutageAt = Date.now();
+    await setRuntime(rt);
+    scheduleProbe(settings);
+  };
   // Was the tunnel PROVEN up before this cycle? With mandatory:true a dead
   // proxy fails closed by itself (requests error, they never fall back to
   // DIRECT), so arming the DNR block on the first transient probe miss adds no
@@ -3217,6 +3255,11 @@ async function probeCycle() {
         scheduleProbe(settings);
         return;
       }
+      // Blank result through a live proxy: if any endpoint answered over
+      // the wire (probeDiag.responses > 0) the tunnel carried the request
+      // - a provider outage, not a dead route. No-op instead of falling
+      // through to the shared failure tail (NN cycle 3).
+      if (probeDiag.responses > 0) { await noteProviderOutage(); return; }
     } else {
       // Proxy mode but no valid proxy config
       rt.failCount = (rt.failCount || 0) + 1;
@@ -3238,6 +3281,7 @@ async function probeCycle() {
     // The cache is ignored here: a dead tunnel must not look healthy.
     if (rt.vpnAdapterActive) {
       const exitInfo = await probeVPNExitCountry(false);
+      const adapterHadResponse = probeDiag.responses > 0;
       if (exitInfo && exitInfo.countryCode && exitInfo.countryCode !== "IR") {
         await applyAll(settings, "vpn-probe", { ...exitInfo, source: "vpn-probe" },
           { failCount: 0, lastProbeError: null, realIpLeak: false });
@@ -3245,12 +3289,25 @@ async function probeCycle() {
         return;
       }
       console.warn("[ASG] Tunnel probe failed or leaked - falling back to kill-switch logic");
+      if (!exitInfo && adapterHadResponse) {
+        // The adapter probe got HTTP answers but no country: a provider
+        // outage, NOT tunnel death. The route demonstrably carried traffic
+        // to a foreign server. Keep ALL latched tunnel evidence (incl.
+        // vpnMethod) untouched and make the whole cycle a no-op - do not
+        // drop the adapter claim, do not clobber vpnMethod with
+        // "interface-unverified", do not advance failCount (NN cycle 3).
+        await noteProviderOutage();
+        return;
+      }
       // The adapter is no longer proven to carry traffic. Drop the "active"
-      // claim here as well, not only on the next applyAll: the runtime is what
-      // the popup and the DNS/VPN checks read between cycles.
-      rt.vpnAdapterActive = false;
-      rt.vpnMethod = "interface-unverified";
-      rt.vpnExitCountry = null;
+      // claim here as well, not only on the next applyAll: the runtime is
+      // what the popup and the DNS/VPN checks read between cycles.
+      // A hard transport miss (no country, no response) falls through to
+      // the fallback probe: the cycle is a failure only if that one is
+      // blank too - and vpnMethod keeps its latched value until the
+      // verdict (an Iranian answer clears it, a success re-proves it, an
+      // outage keeps it).
+      if (exitInfo) { rt.vpnAdapterActive = false; rt.vpnExitCountry = null; }
     }
 
     // Probe through whatever route the browser is currently using
@@ -3302,6 +3359,11 @@ async function probeCycle() {
         scheduleProbe(settings);
         return;
       }
+      // Blank result with at least one HTTP answer: the fallback probe
+      // reached a foreign server but got no country - a provider outage,
+      // not a dead tunnel. probeExitEndpoints reset probeDiag at its
+      // start, so this reflects THIS probe, not the adapter one (NN cycle 3).
+      if (!exitInfo && probeDiag.responses > 0) { await noteProviderOutage(); return; }
     }
   }
 
