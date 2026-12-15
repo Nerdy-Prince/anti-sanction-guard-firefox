@@ -3224,18 +3224,32 @@ async function probeCycle() {
         return;
       }
       if (exitInfo && exitInfo.countryCode === "IR" && exitInfo.ip) {
-        // Not-tunneled: the proxy answers but traffic still leaves from Iran
+        // Not-tunneled: the route answers but traffic still leaves from Iran.
+        // This is a confirmed real-IP leak: clear the latched system-tunnel
+        // evidence too, or the popup keeps claiming a protected system tunnel
+        // (and the kill-switch keeps its intent) over a route that now
+        // delivers the real address. Mirror of the Chrome build's fix.
         console.warn("[ASG] Not-tunneled detected - exit is Iran");
         rt.failCount = (rt.failCount || 0) + 1;
         rt.lastProbeError = "not-tunneled";
         rt.realIpLeak = true;
         rt.realIp = exitInfo.ip || rt.realIp;
-        if (rt.failCount >= failTolerance && killSwitch && hasRoute) {
+        // Clear BEFORE the seal check below so hasRoute (computed from the
+        // latched evidence) cannot keep treating the dead route as intended.
+        rt.vpnAdapterActive = false;
+        rt.vpnDetected = false;
+        rt.vpnMethod = null;
+        rt.vpnExitCountry = null;
+        // Recompute intent after the clear: a now-local route must not seal
+        // on this cycle either - the block is armed below via killSwitch &&
+        // hasRoute, where hasRoute must reflect the cleared evidence.
+        const hasRouteAfterClear = rt.vpnAdapterActive || proxyConfigValid(proxy);
+        if (rt.failCount >= failTolerance && killSwitch && hasRouteAfterClear) {
           rt.tunnelState = "down";
         } else {
           rt.tunnelState = wasUp ? "up" : "warmup";
         }
-        if (killSwitch && hasRoute) await setBlock(true, settings.bypass, compatSitesFor(settings.spoof));
+        if (killSwitch && hasRouteAfterClear) await setBlock(true, settings.bypass, compatSitesFor(settings.spoof));
         await setRuntime(rt);
         scheduleProbe(settings);
         return;

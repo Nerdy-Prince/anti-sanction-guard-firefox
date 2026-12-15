@@ -386,6 +386,73 @@ async function main() {
     ok(offRoute.kind === "off", "disabled => route kind 'off' (defer to OS, never force direct)");
   }
 
+  // ---------------------------------------------------------------
+  // PART D: a dead system tunnel must un-latch (mirror of the Chrome fix).
+  // ---------------------------------------------------------------
+  // A system tunnel that dies (WireGuard disconnect, system-proxy off) makes
+  // the exit answer Iranian again. That is a confirmed real-IP leak and must
+  // clear the latched tunnel evidence on the first cycle, so the popup stops
+  // claiming "ADAPTED" and the kill-switch seals again. Before the fix the
+  // latched vpnDetected/vpnAdapterActive survived forever.
+  {
+    console.log("D. system-tunnel death un-latches (NN cycle 1 mirror)");
+    const env = makeFirefox({ proxyValue: { value: { proxyType: "none" }, levelOfControl: "controllable_by_this_extension" } });
+    // `tunneled` models the OS route: foreign exit while on, Iranian while off.
+    let tunneled = true;
+    const ctx = (() => {
+      const fetchStub = async (url) => {
+        const u = String(url);
+        if (u.indexOf("ipapi.co") !== -1) return tunneled
+          ? jsonResp({ ip: EXIT_IP, country_code: "RU", country: "Russia", country_name: "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: "Europe/Moscow", org: "TestNet", isp: "TestNet" })
+          : jsonResp({ ip: REAL_IP, country_code: "IR", country: "Iran", country_name: "Iran", city: "Tehran", latitude: 35.6892, longitude: 51.3890, timezone: "Asia/Tehran", org: "Iran ISP", isp: "Iran ISP" });
+        if (u.indexOf("ipwho.is") !== -1) return tunneled
+          ? jsonResp({ success: true, ip: EXIT_IP, country_code: "RU", country: "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: { id: "Europe/Moscow" }, connection: { isp: "TestNet", asn: 64500 } })
+          : jsonResp({ success: true, ip: REAL_IP, country_code: "IR", country: "Iran", city: "Tehran", latitude: 35.6892, longitude: 51.3890, timezone: { id: "Asia/Tehran" }, connection: { isp: "Iran ISP", asn: 12345 } });
+        if (u.indexOf("ipinfo.io") !== -1) return tunneled
+          ? jsonResp({ ip: EXIT_IP, country: "RU", city: "Moscow", loc: "55.7558,37.6173", org: "TestNet AS64500", timezone: "Europe/Moscow" })
+          : jsonResp({ ip: REAL_IP, country: "IR", city: "Tehran", loc: "35.6892,51.3890", org: "Iran ISP AS12345", timezone: "Asia/Tehran" });
+        if (u.indexOf("ipify.org") !== -1) return jsonResp({ ip: tunneled ? EXIT_IP : REAL_IP });
+        if (u.indexOf("ifconfig.me") !== -1) return tunneled
+          ? jsonResp({ ip_addr: EXIT_IP, country_code: "RU", city: "Moscow", isp: "TestNet", latitude: 55.7558, longitude: 37.6173 })
+          : jsonResp({ ip_addr: REAL_IP, country_code: "IR", city: "Tehran", isp: "Iran ISP", latitude: 35.6892, longitude: 51.3890 });
+        return textResp("ip=" + (tunneled ? EXIT_IP : REAL_IP) + "\nloc=" + (tunneled ? "RU" : "IR") + "\n");
+      };
+      class AbortControllerShim { constructor() { this.signal = { aborted: false }; } abort() { this.signal.aborted = true; } }
+      const c = {
+        console, fetch: fetchStub, browser: env.browser, chrome: env.browser,
+        setTimeout, clearTimeout, setInterval, clearInterval,
+        AbortController: AbortControllerShim,
+        URL, crypto: globalThis.crypto, TextDecoder, TextEncoder
+      };
+      c.globalThis = c; c.self = c;
+      vm.createContext(c);
+      vm.runInContext(fs.readFileSync(SRC, "utf8"), c, { filename: "background.js" });
+      return c;
+    })();
+    const hooks = ctx.__hooks();
+    const settings = JSON.parse(JSON.stringify(hooks.DEFAULT_SETTINGS));
+    settings.proxy = { scheme: "socks5", host: "127.0.0.1", port: 10808 };
+    settings.tunnel.mode = "system";
+    settings.tunnel.failTolerance = 2;
+
+    await hooks.applyAll(settings, "manual-apply");
+    await new Promise((r) => setTimeout(r, 20));
+    const rt1 = await hooks.getRuntime();
+    ok(rt1.vpnDetected === true, "a live system tunnel is detected (exit-ip)");
+    ok(rt1.tunnelState === "up", "the detected system tunnel is up");
+
+    // The OS tunnel dies: the exit answers Iranian again.
+    tunneled = false;
+    await hooks.probeCycle();
+    await new Promise((r) => setTimeout(r, 20));
+    const rt2 = await hooks.getRuntime();
+    ok(rt2.vpnDetected === false && rt2.vpnAdapterActive === false && !rt2.vpnMethod,
+      "a dead system tunnel un-latches the tunnel evidence on the first Iranian exit");
+    ok(rt2.lastProbeError === "not-tunneled", "the leak is recorded as not-tunneled");
+    ok(env.dynamicRules.some((r) => r.id === hooks.DNR_BLOCK_ID),
+      "the kill-switch seals again when the OS route leaks the real address");
+  }
+
   console.log("\n" + (failures === 0 ? "ALL PASS" : failures + " FAILURE(S)") +
     " (" + checks + " checks)");
   process.exit(failures === 0 ? 0 : 1);
