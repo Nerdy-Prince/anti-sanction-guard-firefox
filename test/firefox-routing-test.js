@@ -1102,6 +1102,65 @@ async function main() {
     ok(!hit("http://example.com/"), "public hosts stay blocked (no allow matches)");
   }
 
+  // ---- Part M - per-install GPU pick, not one herd string (NN cycle 10)
+  // alignProfileToHost must salt the family GPU choice by the per-install id
+  // (Chrome's FAMILY_GPU_POOL + saltHash32): every install reporting the SAME
+  // GPU string for a family is a low-entropy cluster a correlator can group.
+  // The pick must differ across installs and stay stable within one install
+  // (canvas/audio noise and the GPU string must agree forever).
+  {
+    const mkCtxM = () => {
+      const env = makeFirefox({ proxyValue: { value: { proxyType: "none" }, levelOfControl: "controllable_by_this_extension" } });
+      const fetchStub = async () => { throw new Error("down"); };
+      class AbortControllerShim { constructor() { this.signal = { aborted: false }; } abort() { this.signal.aborted = true; } }
+      const c = {
+        console, fetch: fetchStub, browser: env.browser, chrome: env.browser,
+        setTimeout, clearTimeout, setInterval, clearInterval,
+        AbortController: AbortControllerShim,
+        URL, crypto: globalThis.crypto, TextDecoder, TextEncoder
+      };
+      c.globalThis = c; c.self = c;
+      vm.createContext(c);
+      vm.runInContext(fs.readFileSync(SRC, "utf8"), c, { filename: "background.js" });
+      return c.__hooks();
+    };
+    const hooks = mkCtxM();
+    const mkProfile = () => ({
+      platformSpoof: true,
+      webglSpoof: true,
+      platform: "X",
+      webglVendor: "V",
+      webglRenderer: "R"
+    });
+    const sp = {};
+    // Two different install ids from a pool with several members must be able
+    // to land on different members (with the old single-string code they
+    // always agree).
+    let sawDiffer = false;
+    let firstRenderer = null;
+    for (let i = 0; i < 16 && !sawDiffer; i++) {
+      const p = hooks.alignProfileToHost(mkProfile(), sp, "install-" + i);
+      if (firstRenderer === null) firstRenderer = p.webglRenderer;
+      else if (p.webglRenderer !== firstRenderer) sawDiffer = true;
+    }
+    ok(sawDiffer, "different install ids can pick different family GPUs");
+    // Same install id -> same pick, every time (stable within an install).
+    const a = hooks.alignProfileToHost(mkProfile(), sp, "install-fixed");
+    const b = hooks.alignProfileToHost(mkProfile(), sp, "install-fixed");
+    ok(a.webglRenderer === b.webglRenderer && a.platform === b.platform,
+      "the same install id always picks the same GPU");
+    // The picked GPU must belong to the host's family pool (a real machine
+    // that actually reports it), never an invented string.
+    const pool = hooks.FAMILY_GPU_POOL;
+    let inPool = false;
+    if (pool) {
+      for (const famKey of Object.keys(pool)) {
+        if (pool[famKey].some((g) => g.webglRenderer === a.webglRenderer)) inPool = true;
+      }
+    }
+    ok(inPool, "the picked GPU is a real family-pool member");
+  }
+
   console.log("\n" + (failures === 0 ? "ALL PASS" : failures + " FAILURE(S)") +
     " (" + checks + " checks)");
   process.exit(failures === 0 ? 0 : 1);

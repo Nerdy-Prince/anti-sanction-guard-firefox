@@ -1357,12 +1357,48 @@ const FAMILY_GPU = {
   }
 };
 
+// To avoid the cross-user "herd" tell (every user of a host family reporting
+// the SAME GPU string is a low-entropy cluster a correlator can group), the
+// exact pick inside the family is salted by the per-install id (mirror of
+// Chrome). Every member is a real machine that actually reports it, so no
+// combination is impossible - only the choice is unique per install, and
+// stable within one install.
+const FAMILY_GPU_POOL = {
+  windows: [
+    { platform: "Win32", webglVendor: "Google Inc. (NVIDIA)", webglRenderer: "ANGLE (NVIDIA, NVIDIA GeForce GTX 1060 Direct3D11 vs_5_0 ps_5_0, D3D11)" },
+    { platform: "Win32", webglVendor: "Google Inc. (NVIDIA)", webglRenderer: "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)" },
+    { platform: "Win32", webglVendor: "Google Inc. (Intel)", webglRenderer: "ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)" },
+    { platform: "Win32", webglVendor: "Google Inc. (AMD)", webglRenderer: "ANGLE (AMD, AMD Radeon RX 580 Direct3D11 vs_5_0 ps_5_0, D3D11)" }
+  ],
+  linux: [
+    { platform: "Linux x86_64", webglVendor: "Google Inc. (Intel)", webglRenderer: "ANGLE (Intel, Mesa Intel(R) Graphics (RPL-U), OpenGL 4.6)" },
+    { platform: "Linux x86_64", webglVendor: "Google Inc. (Intel)", webglRenderer: "ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)" },
+    { platform: "Linux x86_64", webglVendor: "Google Inc. (AMD)", webglRenderer: "ANGLE (AMD, AMD Radeon RX 6600 (RADV NAVI23), OpenGL 4.6)" }
+  ],
+  macos: [
+    { platform: "MacIntel", webglVendor: "Google Inc. (Apple)", webglRenderer: "ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)" },
+    { platform: "MacIntel", webglVendor: "Google Inc. (Apple)", webglRenderer: "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)" }
+  ],
+  chromeos: [
+    { platform: "Linux x86_64", webglVendor: "Google Inc. (Intel)", webglRenderer: "ANGLE (Intel, Intel(R) UHD Graphics (Comet Lake), OpenGL 4.5)" }
+  ]
+};
+// A stable 32-bit hash of the install id (djb2), used only to index the pool.
+function saltHash32(str) {
+  let h = 5381;
+  const s = String(str || "");
+  for (let i = 0; i < s.length; i++) h = (((h << 5) + h) ^ s.charCodeAt(i)) >>> 0;
+  return h >>> 0;
+}
+
 // Rewrite a profile's OS-identifying fields to the host family, so nothing on
 // the machine contradicts the claim. No-op unless osAlign is on.
-function alignProfileToHost(profile, sp) {
+function alignProfileToHost(profile, sp, installId) {
   if (!profile || sp.osAlign === false) return profile;
   if (!profile.platformSpoof && !profile.webglSpoof) return profile;
-  const fam = FAMILY_GPU[hostOsFamily()] || FAMILY_GPU.windows;
+  const famKey = hostOsFamily();
+  const pool = FAMILY_GPU_POOL[famKey] || FAMILY_GPU_POOL.windows;
+  const fam = pool[saltHash32(installId) % pool.length] || FAMILY_GPU[famKey] || FAMILY_GPU.windows;
   if (profile.platformSpoof) profile.platform = fam.platform;
   if (profile.webglSpoof) {
     profile.webglVendor = fam.webglVendor;
@@ -1372,7 +1408,7 @@ function alignProfileToHost(profile, sp) {
 }
 
 
-function effectiveProfile(settings, measuredExit) {
+function effectiveProfile(settings, measuredExit, installId) {
   const sp = settings.spoof || {};
   const adv = settings.advanced || {};
   // Zero-leak mode narrows the user's "allow" choice down to the exit
@@ -1436,7 +1472,7 @@ function effectiveProfile(settings, measuredExit) {
       screenResolution: sp.screenResolutionSpoof !== false ? geo.screenResolution : null,
       // Measured exit info for verification
       measuredExit: measuredExit
-    }, sp);
+    }, sp, installId);
   }
   // Manual profile - fallback to neutral defaults when no geo
   const tz = sp.timezone || "UTC";
@@ -1471,7 +1507,7 @@ function effectiveProfile(settings, measuredExit) {
     deviceMemorySpoof: sp.deviceMemorySpoof !== false,
     deviceMemory: sp.deviceMemorySpoof !== false ? 8 : null,
     screenResolution: sp.screenResolutionSpoof !== false ? [1920, 1080] : null
-  }, sp);
+  }, sp, installId);
 }
 
 // ================================================================
@@ -2881,7 +2917,7 @@ async function applyAllInner(settings, trigger = "init", probeMeasuredExit = nul
   }
 
   // Build effective spoof profile
-  const profile = effectiveProfile(settings, measuredExit);
+  const profile = effectiveProfile(settings, measuredExit, await getInstallId());
 
   // Determine tunnel state
   let tunnelState = "off";
@@ -3858,7 +3894,7 @@ function computeSiteCfg(host, settings, runtime) {
       city: rt.exitCity
     } : null;
   }
-  const profile = effectiveProfile(s, measuredExit);
+  const profile = effectiveProfile(s, measuredExit, (rt && rt.installId) || installIdCache);
 
   // Compat relaxation is opt-in and host-scoped: with compat mode off this is an
   // empty list, so every host keeps the full fingerprint. The old code matched
@@ -4004,7 +4040,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const settings = await getSettings();
           const rt = await getRuntime();
           const host = msg.host || "";
-          const siteCfg = settings.enabled ? effectiveProfile(settings, rt.measuredExit || { countryCode: rt.exitCountry }) : { disabled: true };
+          const siteCfg = settings.enabled ? effectiveProfile(settings, rt.measuredExit || { countryCode: rt.exitCountry }, (rt && rt.installId) || installIdCache) : { disabled: true };
           siteCfg.host = host;
           sendResponse({
             ok: true,
@@ -4613,6 +4649,8 @@ function __hooks() {
     effectiveProfile,
     getGeoProfile,
     alignProfileToHost,
+    FAMILY_GPU_POOL,
+    saltHash32,
     hostOsFamily,
     buildAcceptLanguage,
     acceptLanguageHeader,
