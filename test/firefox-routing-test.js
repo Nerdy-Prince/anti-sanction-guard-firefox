@@ -751,6 +751,111 @@ async function main() {
       "a stale persisted exit is not served as fresh after a restart");
   }
 
+  // ---------------------------------------------------------------
+  // PART H: steady-state probes ask two providers, not five (NN cycle 5).
+  // ---------------------------------------------------------------
+  // Chrome's steady-state probe cycle asks only the top two rich providers
+  // (quick mode): two agreeing foreign answers confirm a healthy tunnel,
+  // and anything else - disagreement, an Iranian answer, a blank - falls
+  // through to the FULL endpoint set, so correctness is never traded for
+  // traffic. Firefox always asked all five endpoints every cycle, paying
+  // the full data cost (and tripping provider rate limits sooner) on the
+  // boring healthy path. Also pin Chrome's ipapi error guard: a 200 with an
+  // error body ({error:true}) must not be read as a (bogus) geo answer.
+  {
+    console.log("H. steady-state quick probe asks two providers (NN cycle 5)");
+    const mkCtxH = (responder) => {
+      const env = makeFirefox({ proxyValue: { value: { proxyType: "none" }, levelOfControl: "controllable_by_this_extension" } });
+      const fetchStub = async (url) => responder(String(url));
+      class AbortControllerShim { constructor() { this.signal = { aborted: false }; } abort() { this.signal.aborted = true; } }
+      const c = {
+        console, fetch: fetchStub, browser: env.browser, chrome: env.browser,
+        setTimeout, clearTimeout, setInterval, clearInterval,
+        AbortController: AbortControllerShim,
+        URL, crypto: globalThis.crypto, TextDecoder, TextEncoder
+      };
+      c.globalThis = c; c.self = c;
+      vm.createContext(c);
+      vm.runInContext(fs.readFileSync(SRC, "utf8"), c, { filename: "background.js" });
+      return { env, hooks: c.__hooks() };
+    };
+    const richFor = (ip, cc) => async (u) => {
+      if (u.indexOf("ipapi.co") !== -1) return jsonResp({ ip, country_code: cc, country: cc === "IR" ? "Iran" : "Russia", country_name: cc === "IR" ? "Iran" : "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: "Europe/Moscow", org: "TestNet", isp: "TestNet" });
+      if (u.indexOf("ipwho.is") !== -1) return jsonResp({ success: true, ip, country_code: cc, country: cc === "IR" ? "Iran" : "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: { id: "Europe/Moscow" }, connection: { isp: "TestNet", asn: 64500 } });
+      if (u.indexOf("ipinfo.io") !== -1) return jsonResp({ ip, country: cc, city: "Moscow", loc: "55.7558,37.6173", org: "TestNet AS64500", timezone: "Europe/Moscow" });
+      if (u.indexOf("ifconfig.me") !== -1) return jsonResp({ ip_addr: ip, country_code: cc, city: "Moscow", isp: "TestNet", latitude: 55.7558, longitude: 37.6173 });
+      if (u.indexOf("api.ip.sb") !== -1) return jsonResp({ ip, country_code: cc, country: cc === "IR" ? "Iran" : "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: "Europe/Moscow", isp: "TestNet" });
+      if (u.indexOf("api.country.is") !== -1) return jsonResp({ ip, country: cc });
+      if (u.indexOf("ipify.org") !== -1) return jsonResp({ ip });
+      return textResp("ip=" + ip + "\nloc=" + cc + "\n");
+    };
+    // (i) Proven tunnel: the steady-state cycle asks only the top two
+    //     providers when they agree. Count endpoint hosts hit.
+    {
+      const hosts = [];
+      const base = richFor(EXIT_IP, "RU");
+      const { hooks } = mkCtxH(async (u) => { hosts.push(u); return base(u); });
+      const settings = JSON.parse(JSON.stringify(hooks.DEFAULT_SETTINGS));
+      settings.tunnel.mode = "system";
+      settings.tunnel.failTolerance = 2;
+      await hooks.applyAll(settings, "manual-apply");
+      await new Promise((r) => setTimeout(r, 20));
+      const rt1 = await hooks.getRuntime();
+      ok(rt1.tunnelState === "up" && rt1.vpnDetected === true, "setup: system tunnel proven up");
+      hosts.length = 0;
+      await hooks.probeCycle();
+      await new Promise((r) => setTimeout(r, 20));
+      const topTwo = hosts.filter((u) => u.indexOf("ipapi.co") !== -1 || u.indexOf("ipwho.is") !== -1).length;
+      const others = hosts.filter((u) => u.indexOf("ipinfo.io") !== -1 || u.indexOf("ifconfig.me") !== -1 || u.indexOf("ipify.org") !== -1).length;
+      ok(topTwo === 2, "steady-state cycle asks the top two providers exactly once (got " + topTwo + ")");
+      ok(others === 0, "steady-state cycle skips the remaining endpoints on agreement (got " + others + ")");
+      const rt2 = await hooks.getRuntime();
+      ok(rt2.tunnelState === "up", "tunnel stays up on the quick pass");
+    }
+    // (ii) Disagreement falls through to the FULL probe: when the top two
+    //      disagree, the rest are asked too and the majority still wins.
+    {
+      const hosts = [];
+      const responder = async (u) => {
+        hosts.push(u);
+        if (u.indexOf("ipapi.co") !== -1) return jsonResp({ ip: EXIT_IP, country_code: "RU", country: "Russia", country_name: "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: "Europe/Moscow", org: "TestNet", isp: "TestNet" });
+        if (u.indexOf("ipwho.is") !== -1) return jsonResp({ success: true, ip: REAL_IP, country_code: "IR", country: "Iran", city: "Tehran", latitude: 35.6892, longitude: 51.3890, timezone: { id: "Asia/Tehran" }, connection: { isp: "Iran ISP", asn: 12345 } });
+        if (u.indexOf("ipinfo.io") !== -1) return jsonResp({ ip: EXIT_IP, country: "RU", city: "Moscow", loc: "55.7558,37.6173", org: "TestNet AS64500", timezone: "Europe/Moscow" });
+        if (u.indexOf("ifconfig.me") !== -1) return jsonResp({ ip_addr: EXIT_IP, country_code: "RU", city: "Moscow", isp: "TestNet", latitude: 55.7558, longitude: 37.6173 });
+        if (u.indexOf("ipify.org") !== -1) return jsonResp({ ip: EXIT_IP });
+        return textResp("ip=" + EXIT_IP + "\nloc=RU\n");
+      };
+      const { hooks } = mkCtxH(responder);
+      const settings = JSON.parse(JSON.stringify(hooks.DEFAULT_SETTINGS));
+      settings.tunnel.mode = "system";
+      // Prove the tunnel first with agreeing answers.
+      const good = richFor(EXIT_IP, "RU");
+      await hooks.probeExitEndpoints();
+      ok(hosts.length > 0, "setup: full probe ran");
+      hosts.length = 0;
+      const exit = await hooks.probeExitEndpoints(undefined, { quick: true });
+      ok(exit && exit.countryCode === "RU", "a disagreement falls through and the majority country wins");
+      ok(hosts.some((u) => u.indexOf("ipinfo.io") !== -1),
+        "disagreement asks the remaining endpoints (full fallback)");
+      void good;
+    }
+    // (iii) ipapi error body ({error:true} with HTTP 200) must not produce
+    //       a bogus geo answer.
+    {
+      const { hooks } = mkCtxH(async (u) => {
+        if (u.indexOf("ipapi.co") !== -1) return jsonResp({ error: true, reason: "RateLimited" });
+        if (u.indexOf("ipwho.is") !== -1) return jsonResp({ success: true, ip: EXIT_IP, country_code: "RU", country: "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: { id: "Europe/Moscow" }, connection: { isp: "TestNet", asn: 64500 } });
+        if (u.indexOf("ipinfo.io") !== -1) return jsonResp({ ip: EXIT_IP, country: "RU", city: "Moscow", loc: "55.7558,37.6173", org: "TestNet AS64500", timezone: "Europe/Moscow" });
+        if (u.indexOf("ifconfig.me") !== -1) return jsonResp({ ip_addr: EXIT_IP, country_code: "RU", city: "Moscow", isp: "TestNet", latitude: 55.7558, longitude: 37.6173 });
+        if (u.indexOf("ipify.org") !== -1) return jsonResp({ ip: EXIT_IP });
+        return textResp("ip=" + EXIT_IP + "\nloc=RU\n");
+      });
+      const exit = await hooks.probeExitEndpoints();
+      ok(exit && exit.countryCode === "RU",
+        "an ipapi error body is ignored, the real providers still answer");
+    }
+  }
+
   console.log("\n" + (failures === 0 ? "ALL PASS" : failures + " FAILURE(S)") +
     " (" + checks + " checks)");
   process.exit(failures === 0 ? 0 : 1);

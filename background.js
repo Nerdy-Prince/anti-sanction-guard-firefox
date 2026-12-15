@@ -1646,7 +1646,7 @@ async function detectSystemProxyControl() {
 const EXIT_ENDPOINTS = [
   {
     url: "https://ipapi.co/json/",
-    parse: (d) => ({ cc: d.country_code || d.countryCode, country: d.country_name, city: d.city, ip: d.ip, isp: d.org || d.isp, lat: d.latitude, lng: d.longitude, tz: d.timezone })
+    parse: (d) => (d && d.error ? {} : ({ cc: d.country_code || d.countryCode, country: d.country_name, city: d.city, ip: d.ip, isp: d.org || d.isp, lat: d.latitude, lng: d.longitude, tz: d.timezone }))
   },
   {
     url: "https://ipwho.is/",
@@ -2000,11 +2000,33 @@ async function fetchExitEndpoint(ep, timeoutMs = EXIT_PROBE_TIMEOUT_MS) {
 // nothing beyond the shared deadline. An Iranian answer wins outright: if any
 // endpoint sees the real address, nothing is being tunnelled and we must not
 // teach the profile a foreign country.
-async function probeExitEndpoints(timeoutMs = EXIT_PROBE_TIMEOUT_MS) {
+async function probeExitEndpoints(timeoutMs = EXIT_PROBE_TIMEOUT_MS, opts = {}) {
   probeDiag = { responses: 0, httpErrors: 0, transportErrors: 0 };
-  const results = (await Promise.all(EXIT_ENDPOINTS.map((ep) => fetchExitEndpoint(ep, timeoutMs)))).filter(Boolean);
-  const withCountry = results.filter((r) => r.countryCode);
-  const iran = withCountry.filter((r) => r.countryCode === "IR");
+  // Data-usage optimisation (mirror of the Chrome build): the steady-state
+  // cycle on an already-proven tunnel only needs to confirm "am I still
+  // foreign, and which country?", so it asks the top two rich providers
+  // first. Any disagreement, an Iranian answer, or a blank result falls
+  // through to the FULL endpoint set, so correctness is never traded for
+  // traffic - only the common, boring healthy path skips the rest.
+  const endpoints = (opts.quick && EXIT_ENDPOINTS.length > 2)
+    ? EXIT_ENDPOINTS.slice(0, 2)
+    : EXIT_ENDPOINTS;
+  const quick = !!opts.quick && endpoints.length < EXIT_ENDPOINTS.length;
+  const run = async (eps) => (await Promise.all(eps.map((ep) => fetchExitEndpoint(ep, timeoutMs)))).filter(Boolean);
+  let results = await run(endpoints);
+  let withCountry = results.filter((r) => r.countryCode);
+  let iran = withCountry.filter((r) => r.countryCode === "IR");
+  if (quick) {
+    // Need at least two agreeing non-IR answers to trust a quick pass (one
+    // provider can be stale/wrong). Anything else => full probe.
+    const nonIr = withCountry.filter((r) => r.countryCode !== "IR");
+    const agree = nonIr.length >= 2 && nonIr[0].countryCode === nonIr[1].countryCode;
+    if (iran.length || !agree) {
+      results = await run(EXIT_ENDPOINTS);
+      withCountry = results.filter((r) => r.countryCode);
+      iran = withCountry.filter((r) => r.countryCode === "IR");
+    }
+  }
   // A single "IR" answer must not win: one provider that geolocated the exit
   // wrongly (or served a stale cache) could seal the whole browser. The leak is
   // only trusted when Iran is a STRICT MAJORITY of at least two respondents
@@ -3254,7 +3276,9 @@ async function probeCycle() {
   if (tunnelMode === "proxy") {
     if (proxyConfigValid(proxy)) {
       const start = Date.now();
-      const exitInfo = await probeExitEndpoints();
+      // Steady state on a proven tunnel: two-provider quick pass (mirror of
+      // the Chrome build); any disagreement/blank falls through to full.
+      const exitInfo = await probeExitEndpoints(EXIT_PROBE_TIMEOUT_MS, { quick: wasUp });
       const latency = Date.now() - start;
       if (exitInfo && exitInfo.countryCode && exitInfo.countryCode !== "IR") {
         const wasDown = rt.tunnelState === "down";
@@ -3344,7 +3368,9 @@ async function probeCycle() {
     // Probe through whatever route the browser is currently using
     if (proxyConfigValid(proxy)) {
       const start = Date.now();
-      const exitInfo = await probeExitEndpoints();
+      // Steady state on a proven tunnel: two-provider quick pass (mirror of
+      // the Chrome build); any disagreement/blank falls through to full.
+      const exitInfo = await probeExitEndpoints(EXIT_PROBE_TIMEOUT_MS, { quick: wasUp });
       const latency = Date.now() - start;
       if (exitInfo && exitInfo.countryCode && exitInfo.countryCode !== "IR") {
         const wasDown = rt.tunnelState === "down";
