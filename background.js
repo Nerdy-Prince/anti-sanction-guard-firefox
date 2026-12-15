@@ -290,6 +290,27 @@ const VPN_CHECK_ALARM = "asg-vpn-check";
 // instead. An unknown value invalidates the WHOLE rule (Firefox refuses the
 // update), which would silently drop the kill-switch block - so this list is
 // pinned to Firefox's own schema (toolkit .../declarative_net_request.json).
+const DNR_LOCAL_ALLOW_ID_BASE = 200;
+const DNR_LOCAL_ALLOW_REGEXES = [
+  // loopback + RFC1918 + link-local IPv4 literals, any port/creds/path
+  "^https?://(?:10\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}|172\\.(?:1[6-9]|2[0-9]|3[01])\\.[0-9]{1,3}\\.[0-9]{1,3}|192\\.168\\.[0-9]{1,3}\\.[0-9]{1,3}|127\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}|169\\.254\\.[0-9]{1,3}\\.[0-9]{1,3})(?::[0-9]+)?(?:[/?#]|$)",
+  // IPv6 loopback
+  "^https?://\\[::1\\](?::[0-9]+)?(?:[/?#]|$)",
+  // plain single-label hostname (local intranet), e.g. a bare router name
+  "^https?://[^./:?#]+(?::[0-9]+)?(?:[/?#]|$)"
+];
+function localAllowRules() {
+  return DNR_LOCAL_ALLOW_REGEXES.map((re, i) => ({
+    id: DNR_LOCAL_ALLOW_ID_BASE + i,
+    priority: 100002,
+    action: { type: "allow" },
+    condition: { regexFilter: re, resourceTypes: DNR_RESOURCE_TYPES }
+  }));
+}
+function localAllowRuleIds() {
+  return DNR_LOCAL_ALLOW_REGEXES.map((_, i) => DNR_LOCAL_ALLOW_ID_BASE + i);
+}
+
 const DNR_RESOURCE_TYPES = [
   "main_frame", "sub_frame", "stylesheet", "script", "image", "font",
   "object", "object_subrequest", "xmlhttprequest", "ping", "beacon",
@@ -2551,16 +2572,20 @@ async function setBlock(block, bypass, compatList) {
             resourceTypes: DNR_RESOURCE_TYPES,
             requestDomains: PROBE_DOMAINS
           }
-        }],
+        },
+        // The listener sends loopback/RFC1918/plain-host requests DIRECT; the
+        // block must agree or a router admin page is sealed while the tunnel
+        // is down. Positive allows outranking the block (mirror of Chrome).
+        ...localAllowRules()],
         // Only the block rule is ours to replace here. The header rule must
         // survive: nothing re-installs it on the probe-failure paths, so
         // removing it here left a page loading with the spoofed JS identity and
         // the machine's real Accept-Language until the next applyAll.
-        removeRuleIds: [DNR_BLOCK_ID, DNR_PROBE_ALLOW_ID]
+        removeRuleIds: [DNR_BLOCK_ID, DNR_PROBE_ALLOW_ID, ...localAllowRuleIds()]
       });
     } else {
       await fapi.dnrUpdate({
-        removeRuleIds: [DNR_BLOCK_ID, DNR_PROBE_ALLOW_ID]
+        removeRuleIds: [DNR_BLOCK_ID, DNR_PROBE_ALLOW_ID, ...localAllowRuleIds()]
       });
     }
     appliedBlock = want;
@@ -2572,7 +2597,7 @@ async function setBlock(block, bypass, compatList) {
       // missing user exemption is a minor annoyance; a missing block is a leak.
       try {
         await fapi.dnrUpdate({
-          removeRuleIds: [DNR_BLOCK_ID, DNR_PROBE_ALLOW_ID],
+          removeRuleIds: [DNR_BLOCK_ID, DNR_PROBE_ALLOW_ID, ...localAllowRuleIds()],
           addRules: [{
             id: DNR_BLOCK_ID,
             priority: 100000,
@@ -2589,7 +2614,7 @@ async function setBlock(block, bypass, compatList) {
               resourceTypes: DNR_RESOURCE_TYPES,
               requestDomains: PROBE_DOMAINS
             }
-          }]
+          }, ...localAllowRules()]
         });
         appliedBlock = want;
         return true;
@@ -4622,6 +4647,8 @@ function __hooks() {
     hostOverrideFor,
     levelMatchesSettings,
     protectionPayload,
+    localAllowRules,
+    localAllowRuleIds,
     tunnelIntent,
     isRealCountryCode,
     exitIpFamilyOf: ipFamilyOf,

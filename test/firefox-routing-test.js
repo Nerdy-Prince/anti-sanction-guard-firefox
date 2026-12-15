@@ -1061,6 +1061,47 @@ async function main() {
     }
   }
 
+  // ---- Part L - local hosts exempt from the kill-switch block (NN cycle 9)
+  // While the block is armed, loopback/RFC1918/link-local literals and plain
+  // single-label hostnames must stay reachable: the PAC sends them DIRECT,
+  // so the block disagreed with the route and a router admin page or LAN
+  // service was sealed while the tunnel was down. Chrome covers this with
+  // localAllowRules (priority above the block); Firefox had no such rules.
+  {
+    const env = makeFirefox({ proxyValue: { value: { proxyType: "none" }, levelOfControl: "controllable_by_this_extension" } });
+    const fetchStub = async () => { throw new Error("down"); };
+    class AbortControllerShim { constructor() { this.signal = { aborted: false }; } abort() { this.signal.aborted = true; } }
+    const c = {
+      console, fetch: fetchStub, browser: env.browser, chrome: env.browser,
+      setTimeout, clearTimeout, setInterval, clearInterval,
+      AbortController: AbortControllerShim,
+      URL, crypto: globalThis.crypto, TextDecoder, TextEncoder
+    };
+    c.globalThis = c; c.self = c;
+    vm.createContext(c);
+    vm.runInContext(fs.readFileSync(SRC, "utf8"), c, { filename: "background.js" });
+    const hooks = c.__hooks();
+    const settings = JSON.parse(JSON.stringify(hooks.DEFAULT_SETTINGS));
+    settings.proxy = { scheme: "socks5", host: "127.0.0.1", port: 10808 };
+    settings.tunnel.mode = "proxy";
+    settings.tunnel.failTolerance = 2;
+    await hooks.applyAll(settings, "manual-apply");
+    const rules = await env.browser.declarativeNetRequest.getDynamicRules();
+    ok(rules.some((r) => r.id === hooks.DNR_BLOCK_ID),
+      "setup: kill-switch block is armed (proxy down)");
+    const block = rules.find((r) => r.id === hooks.DNR_BLOCK_ID);
+    const blockPrio = block ? block.priority : 0;
+    const allows = rules.filter((r) => r.action && r.action.type === "allow" && r.condition && r.condition.regexFilter && r.priority > blockPrio);
+    ok(allows.length >= 3, "local allow rules outrank the block (got " + allows.length + ")");
+    const regexes = allows.map((r) => r.condition.regexFilter);
+    const hit = (u) => regexes.some((re) => { try { return new RegExp(re).test(u); } catch (e) { return false; } });
+    ok(hit("http://192.168.1.1/admin"), "RFC1918 literal is allowed through the armed block");
+    ok(hit("http://127.0.0.1:8080/"), "loopback literal is allowed through the armed block");
+    ok(hit("http://[::1]:3000/"), "IPv6 loopback is allowed through the armed block");
+    ok(hit("http://router/"), "single-label LAN hostname is allowed through the armed block");
+    ok(!hit("http://example.com/"), "public hosts stay blocked (no allow matches)");
+  }
+
   console.log("\n" + (failures === 0 ? "ALL PASS" : failures + " FAILURE(S)") +
     " (" + checks + " checks)");
   process.exit(failures === 0 ? 0 : 1);
