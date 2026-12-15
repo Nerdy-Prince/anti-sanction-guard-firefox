@@ -1955,9 +1955,21 @@ function coherentExit(countryCode, answers) {
     lat: hasCoords ? lat : (fb.lat ? fb.lat : null),
     lng: hasCoords ? lng : (fb.lng ? fb.lng : null),
     timezone: validTz(tz) ? tz : geo.timezone,
+    // The exit's address family, derived from the address itself (a ':' means
+    // IPv6). WebRTC SDP spoofing builds the exit candidate from this; a
+    // hard-coded "IPv4" made an IPv6 exit advertise the wrong family.
+    ipFamily: ipFamilyOf(pick("ip") || ""),
     source: (source[0] && source[0].source) || null,
     measuredAt: Date.now()
   };
+}
+
+// IPv4 vs IPv6 from the literal, never assumed. Anything ambiguous (no address)
+// defaults to IPv4, which is the common case and the safe WebRTC default.
+function ipFamilyOf(ip) {
+  const s = String(ip || "");
+  if (s.indexOf(":") !== -1) return "IPv6";
+  return "IPv4";
 }
 
 function toFiniteOrNull(value) {
@@ -2075,6 +2087,7 @@ async function probeExitEndpoints(timeoutMs = EXIT_PROBE_TIMEOUT_MS, opts = {}) 
       if (resolved && resolved.countryCode) {
         best = coherentExit(resolved.countryCode, [resolved]);
         best.ip = ipOnly.ip;
+        best.ipFamily = ipFamilyOf(ipOnly.ip);
       } else {
         best = { ...ipOnly, measuredAt: Date.now() };
       }

@@ -31,6 +31,7 @@ const vm = require("vm");
 const SRC = path.join(__dirname, "..", "background.js");
 const REAL_IP = "198.51.100.1";
 const EXIT_IP = "203.0.113.9";
+const EXIT_IP6 = "2001:db8:85a3::8a2e:370:7334"; // RFC 5737 doc-range IPv6
 
 let failures = 0, checks = 0;
 function ok(cond, label) {
@@ -920,6 +921,64 @@ async function main() {
       const exit = await hooks.probeExitEndpoints();
       ok(exit && exit.leak === true && exit.countryCode === "IR",
         "an Iranian answer from the last-resort provider counts toward the leak");
+    }
+  }
+
+  // ---- Part J - exit IP family (NN cycle 7) -------------------------
+  // An IPv6 exit must report ipFamily "IPv6" so the WebRTC SDP spoof builds
+  // the right candidate family; the Chrome build derives it from the address
+  // itself in coherentExit (ipFamilyOf). Firefox read the same field but
+  // never set it, so every exit defaulted to "IPv4".
+  {
+    const mkCtxJ = (responder) => {
+      const env = makeFirefox({ proxyValue: { value: { proxyType: "none" }, levelOfControl: "controllable_by_this_extension" } });
+      const fetchStub = async (url) => responder(String(url));
+      class AbortControllerShim { constructor() { this.signal = { aborted: false }; } abort() { this.signal.aborted = true; } }
+      const c = {
+        console, fetch: fetchStub, browser: env.browser, chrome: env.browser,
+        setTimeout, clearTimeout, setInterval, clearInterval,
+        AbortController: AbortControllerShim,
+        URL, crypto: globalThis.crypto, TextDecoder, TextEncoder
+      };
+      c.globalThis = c; c.self = c;
+      vm.createContext(c);
+      vm.runInContext(fs.readFileSync(SRC, "utf8"), c, { filename: "background.js" });
+      return c.__hooks();
+    };
+    const ipJ = (u) => {
+      if (u.indexOf("ipapi.co") !== -1) return jsonResp({ ip: EXIT_IP6, country_code: "RU", country: "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: "Europe/Moscow", isp: "TestNet" });
+      if (u.indexOf("ipwho.is") !== -1) return jsonResp({ ip: EXIT_IP6, country_code: "RU", country: "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: "Europe/Moscow", isp: "TestNet" });
+      if (u.indexOf("api.ip.sb") !== -1) return jsonResp({ ip: EXIT_IP6, country_code: "RU", country: "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: "Europe/Moscow", isp: "TestNet", organization: "Test org" });
+      return httpErr();
+    };
+    // (i) IPv6 exit through the normal coherent-exit path.
+    {
+      const hooks = mkCtxJ(ipJ);
+      const exit = await hooks.probeExitEndpoints();
+      ok(exit && exit.countryCode === "RU" && exit.ipFamily === "IPv6",
+        "an IPv6 exit reports ipFamily IPv6");
+    }
+    // (ii) IPv4 exit keeps reporting IPv4 (the WebRTC default).
+    {
+      const hooks = mkCtxJ(async (u) => {
+        if (u.indexOf("ipapi.co") !== -1) return jsonResp({ ip: EXIT_IP, country_code: "RU", country: "Russia", city: "Moscow", latitude: 55.7558, longitude: 37.6173, timezone: "Europe/Moscow", isp: "TestNet" });
+        return httpErr();
+      });
+      const exit = await hooks.probeExitEndpoints();
+      ok(exit && exit.countryCode === "RU" && exit.ipFamily === "IPv4",
+        "an IPv4 exit reports ipFamily IPv4");
+    }
+    // (iii) IPv6 address surviving the address-only path (ipOnly): the family
+    //        must follow the final address, not the pre-overwrite one.
+    {
+      const hooks = mkCtxJ(async (u) => {
+        if (u.indexOf("ipify.org") !== -1) return jsonResp({ ip: EXIT_IP6 });
+        if (u.indexOf("api.country.is") !== -1) return jsonResp({ ip: EXIT_IP6, country: "RU" });
+        return httpErr();
+      });
+      const exit = await hooks.probeExitEndpoints();
+      ok(exit && exit.countryCode === "RU" && exit.ipFamily === "IPv6",
+        "an IPv6 address-only exit reports ipFamily IPv6");
     }
   }
 
