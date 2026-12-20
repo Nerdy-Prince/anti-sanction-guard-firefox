@@ -1,5 +1,7 @@
 # AntiSanction Guard (Firefox)
 
+![AntiSanction Guard — popup main flow](docs/demo.gif)
+
 A Manifest V3 WebExtension for **Firefox** — a fail-closed anti-sanction
 tunnel that recognizes both a **normal proxy port** and a **system proxy /
 system VPN**, aligns every browser fingerprint with the measured exit
@@ -10,6 +12,8 @@ This is the Firefox sibling of `anti-sanction-guard-v3` (Chrome). The
 engine, the geo-profile database, the page-world spoof and the UI are
 shared; only the platform layer differs. See [`PORT-NOTES.md`](PORT-NOTES.md)
 for the complete port rationale.
+
+[▶ Watch the 10s main-flow clip (MP4)](docs/demo.mp4)
 
 ## What makes the Firefox build different (and better)
 
