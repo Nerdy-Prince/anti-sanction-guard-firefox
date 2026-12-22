@@ -15,6 +15,12 @@ for the complete port rationale.
 
 [▶ Watch the 10s main-flow clip (MP4)](docs/demo.mp4)
 
+> Built by **[@Nerdy-Prince](https://github.com/Nerdy-Prince)** — Nerdy Prince security architecture and visual identity.
+> **Version 3.4.0** · MITNC-1.0 (MIT + NO CLAUDE) licensed · no telemetry.
+
+> [!NOTE]
+> **License:** this project is licensed under **MITNC-1.0 (MIT + NO CLAUDE)** — MIT terms for everyone except Anthropic/Claude and its derivatives/AI training. Prior MIT releases remain MIT for existing copies (see [LICENSE-MIT-PREVIOUS.txt](LICENSE-MIT-PREVIOUS.txt)).
+
 ## What makes the Firefox build different (and better)
 
 - **No PAC.** Firefox exposes a real per-request proxy API
@@ -110,7 +116,7 @@ web-ext run --source-dir .
 npm test            # routing + privacy + spoof suites (Node, no browser)
 npm run test:live   # loads the extension into a throwaway real Firefox
 npm run lint        # web-ext lint (expects 0 errors)
-npm run build       # produce dist/anti-sanction-guard-firefox-3.3.0.zip
+npm run build       # produce dist/anti-sanction-guard-firefox-3.4.0.zip
 ```
 
 Requires Firefox **142+** (`browser_specific_settings.gecko.strict_min_version`).
@@ -139,3 +145,14 @@ Requires Firefox **142+** (`browser_specific_settings.gecko.strict_min_version`)
 ---
 
 **Crafted with NP Developer by Nerdy Prince.**
+
+---
+
+<!-- np-star -->
+## ⭐ Like this project?
+
+If this project was useful to you, please consider leaving a **⭐ star** on GitHub.
+
+- ⭐ **Star on GitHub:** [https://github.com/Nerdy-Prince/anti-sanction-guard-firefox](https://github.com/Nerdy-Prince/anti-sanction-guard-firefox)
+- 🐦 **Follow on X:** [@Nerdy_Prince1](https://x.com/Nerdy_Prince1)
+- 💻 **More of my projects:** [github.com/Nerdy-Prince](https://github.com/Nerdy-Prince)
